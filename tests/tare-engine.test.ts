@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync, createPublicKey, verify } from "node:crypto";
+import { test } from "node:test";
+import { calculateHourlyTwap, spotVsTwapDriftBps, type MarketSnapshot } from "../src/lib/coingecko";
+import { calculatePlan, canonicalJson, DEFAULT_POLICY, impactBps, policyManifest, type PlanRequest } from "../src/lib/tare-engine";
+
+const mint = "So11111111111111111111111111111111111111112";
+const input: PlanRequest = { tokenMint: mint, payouts: [{ recipient: "11111111111111111111111111111111", usd: 15000 }] };
+const market: MarketSnapshot = {
+  source: "live", tokenPriceUsd: 1, twapPriceUsd: 1, spotVsTwapDriftBps: 0,
+  poolLiquidityUsd: 10_000_000, poolAddress: mint, observedAt: "2026-01-01T00:00:00Z",
+};
+
+test("hourly TWAP requires 24 complete consecutive hourly closes", () => {
+  const candles = Array.from({ length: 24 }, (_, i) => [3600 * (24 - i), 1, 1, 1, i + 1, 1]);
+  assert.equal(calculateHourlyTwap(candles, 24 * 3600), 12.5);
+  assert.ok(Math.abs(spotVsTwapDriftBps(11, 10) - 1000) < 1e-8);
+  assert.throws(() => calculateHourlyTwap(candles.slice(1), 24 * 3600));
+  assert.throws(() => calculateHourlyTwap([...candles.slice(0, 23), candles[0]], 24 * 3600));
+});
+
+test("gross-up rounds up base units and covers modeled slippage", () => {
+  const plan = calculatePlan(input, market, 6);
+  assert.equal(plan.decision, "GROSS_UP");
+  const tokens = Number(plan.totalUnits) / 1e6;
+  const realized = tokens * (1 - impactBps(tokens, market.poolLiquidityUsd) / 10_000);
+  assert.ok(realized >= 15000);
+  assert.ok(realized < 15000.00001);
+  assert.equal(plan.tranches, 1);
+});
+
+test("multi-tranche sizing keeps rounded tranche impact below the policy cap", () => {
+  const plan = calculatePlan(input, { ...market, poolLiquidityUsd: 1_500_000 }, 6);
+  assert.equal(plan.decision, "MULTI_TRANCHE");
+  assert.equal(plan.tranches, 2);
+  assert.ok(plan.trancheSlippageBps <= DEFAULT_POLICY.maxSlippageBps);
+  assert.equal(BigInt(plan.payouts[0].trancheUnits) * 2n, BigInt(plan.totalUnits));
+  assert.equal(plan.trancheIntervalHours, 4);
+});
+
+test("fallback triggers on thin liquidity, drift, or caps that rounding makes impossible", () => {
+  const thin = calculatePlan(input, { ...market, poolLiquidityUsd: 100_000 }, 6);
+  assert.equal(thin.decision, "USDC_FALLBACK");
+  assert.equal(thin.totalUnits, "15000000000");
+  assert.ok(thin.slippageSavedUsd > 0);
+  assert.equal(calculatePlan(input, { ...market, spotVsTwapDriftBps: -301 }, 6).decision, "USDC_FALLBACK");
+  const tiny = { ...input, payouts: [{ ...input.payouts[0], usd: 0.01 }] };
+  assert.equal(calculatePlan(tiny, market, 0).decision, "USDC_FALLBACK");
+});
+
+test("policy hash is deterministic and Ed25519 signatures verify over canonical payload", () => {
+  const keys = generateKeyPairSync("ed25519");
+  const key = keys.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
+  const first = policyManifest(DEFAULT_POLICY, key);
+  const second = policyManifest({ ...DEFAULT_POLICY }, key);
+  assert.equal(first.hash, second.hash);
+  assert.equal(first.signature, second.signature);
+  assert.notEqual(first.hash, policyManifest({ ...DEFAULT_POLICY, maxSlippageBps: 151 }).hash);
+  assert.ok(first.signature && first.signer);
+  const publicKey = createPublicKey({ key: Buffer.from(first.signer, "base64"), format: "der", type: "spki" });
+  assert.equal(verify(null, Buffer.from(canonicalJson({ version: first.version, policy: first.policy })), publicKey, Buffer.from(first.signature, "base64")), true);
+  assert.equal(policyManifest(DEFAULT_POLICY).signature, null);
+});
