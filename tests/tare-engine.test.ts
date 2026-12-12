@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, createPublicKey, verify } from "node:crypto";
 import { test } from "node:test";
 import { calculateHourlyTwap, spotVsTwapDriftBps, type MarketSnapshot } from "../src/lib/coingecko";
-import { calculatePlan, canonicalJson, DEFAULT_POLICY, impactBps, policyManifest, type PlanRequest } from "../src/lib/tare-engine";
+import { calculatePlan, canonicalJson, DEFAULT_POLICY, impactBps, planRequestSchema, policyManifest, type PlanRequest } from "../src/lib/tare-engine";
 
 const mint = "So11111111111111111111111111111111111111112";
 const input: PlanRequest = { tokenMint: mint, payouts: [{ recipient: "11111111111111111111111111111111", usd: 15000 }] };
 const market: MarketSnapshot = {
   source: "live", tokenPriceUsd: 1, twapPriceUsd: 1, spotVsTwapDriftBps: 0,
   poolLiquidityUsd: 10_000_000, poolAddress: mint, poolName: "Test pool", candleCount: 24,
-  observedAt: "2026-01-01T00:00:00Z",
+  observedAt: "2026-01-01T00:00:00Z", dataAsOf: "2026-01-01T00:00:00Z",
 };
 
 test("hourly TWAP tolerates missing closes but requires at least 18 valid hourly closes", () => {
@@ -49,6 +49,29 @@ test("calibration preferences select distinct routes without bypassing tranche c
   assert.ok(multi.trancheSlippageBps <= DEFAULT_POLICY.maxSlippageBps);
   assert.equal(fallback.decision, "USDC_FALLBACK");
   assert.equal(fallback.payoutMint, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+});
+
+test("demo and unverified plans cannot be signed or exported as Squads templates", () => {
+  const keys = generateKeyPairSync("ed25519");
+  const signingKey = keys.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
+  const demo = calculatePlan(input, { ...market, source: "demo" }, 6, DEFAULT_POLICY, signingKey, true);
+  const unverified = calculatePlan(input, market, 6, DEFAULT_POLICY, signingKey, false);
+  const live = calculatePlan(input, market, 6, DEFAULT_POLICY, signingKey, true);
+
+  assert.equal(demo.squadsBatch, null);
+  assert.equal(demo.manifest.signature, null);
+  assert.equal(unverified.squadsBatch, null);
+  assert.equal(unverified.manifest.signature, null);
+  assert.equal(live.squadsBatch?.marketSource, "live");
+  assert.equal(live.squadsBatch?.observedAt, market.observedAt);
+  assert.equal(live.squadsBatch?.priceUsd, market.tokenPriceUsd);
+  assert.equal(live.squadsBatch?.decimalsVerified, true);
+  assert.ok(live.manifest.signature);
+});
+
+test("payout schema rejects amounts below one cent and non-finite numbers", () => {
+  assert.equal(planRequestSchema.safeParse({ ...input, payouts: [{ ...input.payouts[0], usd: 0.009 }] }).success, false);
+  assert.equal(planRequestSchema.safeParse({ ...input, payouts: [{ ...input.payouts[0], usd: Infinity }] }).success, false);
 });
 
 test("fallback triggers on thin liquidity, drift, or caps that rounding makes impossible", () => {

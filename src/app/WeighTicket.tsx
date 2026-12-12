@@ -28,7 +28,9 @@ export default function WeighTicket({ plan }: { plan: TarePlan }) {
           <span className="ticket-eyebrow">TARE / METROLOGY CERTIFICATE</span>
           <h3>Analytical weigh-ticket</h3>
         </div>
-        <span className={`ticket-mode ${plan.mode}`}>{plan.mode === "live" ? "LIVE MEASUREMENT" : "SIMULATED"}</span>
+        <span className={`ticket-mode ${plan.market.stale ? "stale" : plan.mode}`}>
+          {plan.market.stale ? "STALE DATA" : plan.mode === "live" ? "LIVE MEASUREMENT" : "SIMULATED"}
+        </span>
       </header>
       <div className="ticket-meta">
         <div><span>TICKET ID</span><strong>WT-{plan.manifest.hash.slice(0, 10).toUpperCase()}</strong></div>
@@ -45,8 +47,8 @@ export default function WeighTicket({ plan }: { plan: TarePlan }) {
       <div className="ticket-bottom">
         <div><span>STRATEGY</span><strong>{plan.decision.replaceAll("_", " ")}</strong></div>
         <div className="ticket-stamps">
-          <strong className={plan.manifest.signature ? "signed" : "unsigned"}>{plan.manifest.signature ? "SIGNED" : "UNSIGNED"}</strong>
-          <strong className="non-executable">NON-EXECUTABLE SQUADS TEMPLATE</strong>
+          <strong className={plan.manifest.signature ? "signed" : "unsigned"}>{plan.manifest.signature ? "POLICY SIGNED" : "UNSIGNED"}</strong>
+          <strong className="non-executable">{plan.squadsBatch ? "NON-EXECUTABLE SQUADS TEMPLATE" : "SQUADS EXPORT BLOCKED"}</strong>
         </div>
       </div>
       <a className="ticket-source" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">

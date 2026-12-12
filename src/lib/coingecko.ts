@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export type MarketSnapshot = {
   source: "live" | "demo";
+  stale?: boolean;
   tokenPriceUsd: number;
   twapPriceUsd: number;
   spotVsTwapDriftBps: number;
@@ -11,6 +12,7 @@ export type MarketSnapshot = {
   poolName: string | null;
   candleCount: number;
   observedAt: string;
+  dataAsOf: string;
   warning?: string;
 };
 
@@ -35,7 +37,46 @@ const ohlcvSchema = z.object({
     ohlcv_list: z.array(z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])),
   }) }),
 });
-let apiTier: "demo" | "pro" | null = null;
+type ApiTier = "demo" | "pro";
+type CachedSnapshot = { snapshot: MarketSnapshot; cachedAt: number };
+const apiTier: { value: ApiTier | null } = { value: null };
+const lastGood = new Map<string, CachedSnapshot>();
+const inFlight = new Map<string, Promise<MarketSnapshot>>();
+const CACHE_TTL_MS = 15 * 60_000;
+const MAX_CACHED_MINTS = 100;
+const REQUEST_BUDGET_MS = 12_000;
+
+function configuredTier(): ApiTier | null {
+  const plan = process.env.COINGECKO_PLAN;
+  if (plan === undefined || plan === "") return null;
+  if (plan === "demo" || plan === "pro") return plan;
+  throw new Error("COINGECKO_PLAN must be either demo or pro");
+}
+
+function waitForRetry(delay: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, delay);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new Error("CoinGecko request timed out"));
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function retryDelay(response: Response): number | null {
+  const header = response.headers.get("retry-after");
+  if (!header) return null;
+  const seconds = Number(header);
+  const delayMs = Number.isFinite(seconds)
+    ? seconds * 1000
+    : Date.parse(header) - Date.now();
+  return Math.min(2000, Math.max(0, Number.isFinite(delayMs) ? delayMs : 0));
+}
 
 export function calculateHourlyTwap(candles: number[][], lastCompleteHour: number): number {
   const closes = new Map<number, number>();
@@ -55,34 +96,58 @@ export function spotVsTwapDriftBps(spot: number, twap: number): number {
   return (spot / twap - 1) * 10_000;
 }
 
-async function getJson(path: string): Promise<unknown> {
+async function getJson(path: string, signal: AbortSignal): Promise<unknown> {
   const key = process.env.COINGECKO_API_KEY;
   if (!key) throw new Error("COINGECKO_API_KEY is not configured");
-  const request = (host: string, header: string) => fetch(`https://${host}/api/v3${path}`, {
-    headers: { [header]: key }, next: { revalidate: 300 }, signal: AbortSignal.timeout(10_000),
-  });
-  let response = apiTier === "pro"
-    ? await request("pro-api.coingecko.com", "x-cg-pro-api-key")
-    : await request("api.coingecko.com", "x-cg-demo-api-key");
-  if (response.status === 400) {
-    const body: unknown = await response.clone().json().catch(() => null);
-    const isProKey = z.object({ status: z.object({ error_message: z.string() }) }).safeParse(body);
-    if (isProKey.success && isProKey.data.status.error_message.includes("Pro API key")) {
-      response = await request("pro-api.coingecko.com", "x-cg-pro-api-key");
-      if (response.ok) apiTier = "pro";
+  const explicitTier = configuredTier();
+  const firstTier = explicitTier ?? apiTier.value ?? "demo";
+  const requestTier = (tier: ApiTier) => fetch(
+    `https://${tier === "pro" ? "pro-api.coingecko.com" : "api.coingecko.com"}/api/v3${path}`,
+    {
+      headers: { [tier === "pro" ? "x-cg-pro-api-key" : "x-cg-demo-api-key"]: key },
+      signal,
+    },
+  );
+  const getResponse = async (tier: ApiTier) => {
+    let response = await requestTier(tier);
+    if (response.status === 429) {
+      const delay = retryDelay(response);
+      if (delay !== null) {
+        await waitForRetry(delay, signal);
+        response = await requestTier(tier);
+      }
+    }
+    return response;
+  };
+  let response = await getResponse(firstTier);
+  let responseTier = firstTier;
+  if (response.status === 400 || response.status === 401) {
+    const alternateTier: ApiTier = firstTier === "pro" ? "demo" : "pro";
+    const fallback = await getResponse(alternateTier);
+    if (fallback.ok) {
+      response = fallback;
+      responseTier = alternateTier;
     }
   }
   if (!response.ok) throw new Error(`CoinGecko request failed (${response.status})`);
-  if (!apiTier) apiTier = "demo";
-  return response.json();
+  const data = await response.json();
+  apiTier.value = responseTier;
+  return data;
 }
 
-export async function getMarketSnapshot(mint: string): Promise<MarketSnapshot> {
+async function fetchMarketSnapshot(mint: string, signal: AbortSignal): Promise<MarketSnapshot> {
   const allPools: z.infer<typeof poolSchema>["data"] = [];
-  for (let page = 1; page <= 10; page++) {
-    const data = poolSchema.parse(await getJson(`/onchain/networks/solana/tokens/${encodeURIComponent(mint)}/pools?page=${page}`));
-    allPools.push(...data.data);
-    if (data.data.length < 20) break;
+  let pageWarning: string | undefined;
+  for (let page = 1; page <= 2; page++) {
+    try {
+      const data = poolSchema.parse(await getJson(`/onchain/networks/solana/tokens/${encodeURIComponent(mint)}/pools?page=${page}`, signal));
+      allPools.push(...data.data);
+      if (data.data.length < 20) break;
+    } catch (error) {
+      if (allPools.length === 0) throw error;
+      pageWarning = "CoinGecko pool pagination was partial; only successful pool pages were considered.";
+      break;
+    }
   }
   const pools = allPools.flatMap((pool) => {
     const liquidity = Number(pool.attributes.reserve_in_usd);
@@ -103,17 +168,25 @@ export async function getMarketSnapshot(mint: string): Promise<MarketSnapshot> {
         aggregate: "1", limit: "24", currency: "usd", token: mint,
         include_empty_intervals: "true", before_timestamp: String(lastCompleteHour + 3599),
       });
-      const candles = ohlcvSchema.parse(await getJson(`/onchain/networks/solana/pools/${encodeURIComponent(pool.address)}/ohlcv/hour?${params}`));
-      const candleCount = candles.data.attributes.ohlcv_list.filter(([timestamp, , , , close]) => {
+      const candles = ohlcvSchema.parse(await getJson(`/onchain/networks/solana/pools/${encodeURIComponent(pool.address)}/ohlcv/hour?${params}`, signal));
+      const usable = candles.data.attributes.ohlcv_list.filter(([timestamp, , , , close]) => {
         const age = (lastCompleteHour - timestamp) / 3600;
         return Number.isInteger(age) && age >= 0 && age < 24 && Number.isFinite(close) && close > 0;
-      }).length;
-      const twap = calculateHourlyTwap(candles.data.attributes.ohlcv_list, lastCompleteHour);
+      });
+      const timestamps = new Set(usable.map(([timestamp]) => timestamp));
+      const newestClose = Math.max(...timestamps);
+      const dataAsOf = new Date(newestClose * 1000).toISOString();
+      if (!Number.isFinite(newestClose) || Date.now() - newestClose * 1000 > 2 * 60 * 60_000) {
+        throw new Error("Newest hourly close is more than two hours old");
+      }
+      const candleCount = timestamps.size;
+      const twap = calculateHourlyTwap(usable, lastCompleteHour);
       return {
         source: "live", tokenPriceUsd: pool.price, twapPriceUsd: twap,
         spotVsTwapDriftBps: spotVsTwapDriftBps(pool.price, twap),
         poolLiquidityUsd: pool.liquidity, poolAddress: pool.address, poolName: pool.name,
-        candleCount, observedAt: new Date().toISOString(),
+        candleCount, observedAt: new Date().toISOString(), dataAsOf,
+        ...(pageWarning ? { warning: pageWarning } : {}),
       };
     } catch (error) {
       lastError = error;
@@ -122,11 +195,46 @@ export async function getMarketSnapshot(mint: string): Promise<MarketSnapshot> {
   throw new Error(lastError instanceof Error ? `No top pool had at least 18 usable hourly candles: ${lastError.message}` : "No top pool had at least 18 usable hourly candles");
 }
 
+function trimCache<T>(cache: Map<string, T>, maxSize: number) {
+  while (cache.size > maxSize) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) return;
+    cache.delete(oldestKey);
+  }
+}
+
+export async function getMarketSnapshot(mint: string): Promise<MarketSnapshot> {
+  const current = inFlight.get(mint);
+  if (current) return current;
+  const controller = AbortSignal.timeout(REQUEST_BUDGET_MS);
+  const request = fetchMarketSnapshot(mint, controller)
+    .then((snapshot) => {
+      lastGood.delete(mint);
+      lastGood.set(mint, { snapshot, cachedAt: Date.now() });
+      trimCache(lastGood, MAX_CACHED_MINTS);
+      return snapshot;
+    })
+    .catch((error: unknown) => {
+      const cached = lastGood.get(mint);
+      if (cached && Date.now() - cached.cachedAt <= CACHE_TTL_MS) {
+        return {
+          ...cached.snapshot,
+          stale: true,
+          warning: `STALE DATA: CoinGecko refresh failed; showing last successful data from ${cached.snapshot.dataAsOf}.`,
+        };
+      }
+      throw error;
+    })
+    .finally(() => inFlight.delete(mint));
+  inFlight.set(mint, request);
+  return request;
+}
+
 export function demoMarketSnapshot(reason: string): MarketSnapshot {
   return {
     source: "demo", tokenPriceUsd: 145.28, twapPriceUsd: 146.35,
     spotVsTwapDriftBps: spotVsTwapDriftBps(145.28, 146.35),
     poolLiquidityUsd: 2_000_000, poolAddress: null, poolName: null, candleCount: 0,
-    observedAt: new Date().toISOString(), warning: reason,
+    observedAt: new Date().toISOString(), dataAsOf: new Date().toISOString(), warning: reason,
   };
 }

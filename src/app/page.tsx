@@ -134,7 +134,14 @@ export default function Home() {
     pendingRemoveFocus.current = nextFocusId ?? "add";
     setRecipients((current) => current.filter((item) => item.id !== id));
   };
-  const preview = plan ? JSON.stringify(tab === "manifest" ? plan.manifest : plan.squadsBatch, null, 2) : "";
+  const canExportSquads = plan?.mode === "live" && plan.decimalsVerified && !plan.market.stale && plan.squadsBatch !== null;
+  const preview = plan
+    ? tab === "manifest"
+      ? JSON.stringify(plan.manifest, null, 2)
+      : canExportSquads
+        ? JSON.stringify(plan.squadsBatch, null, 2)
+        : ""
+    : "";
   const copyPreview = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(preview);
@@ -166,17 +173,17 @@ export default function Home() {
       <header className="topbar">
         <div className="brand"><div className="brand-mark"><Scale size={19} strokeWidth={2.2} /></div><span>tare<span className="brand-dot">.</span></span><i /></div>
         <div className="header-center"><span className="header-pip" /> TARE · ANALYTICAL PAYMASTER</div>
-        <div className={`header-status ${plan?.mode ?? "pending"}`}><span /> {loading && plan ? "UPDATING" : plan?.mode === "live" ? "LIVE DATA" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</div>
+        <div className={`header-status ${plan?.market.stale ? "stale" : plan?.mode ?? "pending"}`}><span /> {loading && plan ? "UPDATING" : plan?.market.stale ? "STALE DATA" : plan?.mode === "live" ? "LIVE DATA" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</div>
       </header>
 
       <div className="workspace">
         <div className="breadcrumbs"><span>WORKSPACE</span><span>/</span><strong>PAYOUT PLANNER</strong><span className="crumb-right">SYSTEM / 001</span></div>
         <section className="intro">
           <div><div className="eyebrow"><span className="tiny-square" /> YOUR PAYOUT WORKSPACE</div><h1>Precision in. <em>Balance out.</em></h1><p>Make every payout whole, even when the market moves.</p></div>
-          <div className="intro-side"><div className="intro-icon"><Activity size={17} /></div><div><span>MARKET STATUS</span><strong><i /> {plan?.mode === "live" ? "LIVE SNAPSHOT" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</strong></div></div>
+          <div className="intro-side"><div className="intro-icon"><Activity size={17} /></div><div><span>MARKET STATUS</span><strong><i /> {plan?.market.stale ? "STALE DATA" : plan?.mode === "live" ? "LIVE SNAPSHOT" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</strong></div></div>
         </section>
 
-        <div className="notice"><TriangleAlert size={15} /><span><strong>{plan?.mode === "live" ? "Live market data." : plan?.mode === "demo" ? "Simulated market data." : "Loading market data."}</strong> {plan?.warnings.join(" ") || (plan?.mode === "live" ? "Estimates are not executable quotes." : plan?.mode === "demo" ? "Live data is unavailable. Estimates are simulated." : "Market snapshot is being prepared.")} No transactions are sent.</span><span className="notice-tag">{loading ? "UPDATING" : plan?.mode === "live" ? "LIVE DATA" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</span></div>
+        <div className="notice"><TriangleAlert size={15} /><span><strong>{plan?.market.stale ? "Stale market data." : plan?.mode === "live" ? "Live market data." : plan?.mode === "demo" ? "Simulated market data." : "Loading market data."}</strong> {plan?.warnings.join(" ") || (plan?.mode === "live" ? "Estimates are not executable quotes." : plan?.mode === "demo" ? "Live data is unavailable. Estimates are simulated." : "Market snapshot is being prepared.")} No transactions are sent.</span><span className="notice-tag">{loading ? "UPDATING" : plan?.market.stale ? "STALE DATA" : plan?.mode === "live" ? "LIVE DATA" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</span></div>
         <div className="presets"><span>CALIBRATION SCENARIOS</span>{PRESETS.map((preset) => <button key={preset.id} className={activePreset === preset.id ? "active" : ""} aria-pressed={activePreset === preset.id} title={`Calibration target: ${preset.target}`} onClick={() => choosePreset(preset)}>{preset.label}</button>)}<small>Routes use current live liquidity; stress results may escalate.</small></div>
 
         <div className="main-grid">
@@ -211,9 +218,9 @@ export default function Home() {
 
           <div className="right-column">
             <section className={`readout ${loading && plan ? "is-updating" : ""}`} ref={readoutRef} aria-busy={loading}>
-              <div className="readout-top"><div><span className="readout-kicker"><span /> TARE ANALYSIS</span><h2>Gross-up &amp; slippage</h2></div><div className="live-tag"><Radio size={12} /> {loading ? "UPDATING" : plan?.mode === "live" ? "LIVE DATA" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</div></div>
+              <div className="readout-top"><div><span className="readout-kicker"><span /> TARE ANALYSIS</span><h2>Gross-up &amp; slippage</h2></div><div className="live-tag"><Radio size={12} /> {loading ? "UPDATING" : plan?.market.stale ? "STALE DATA" : plan?.mode === "live" ? "LIVE DATA" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</div></div>
               <div className={`screen ${plan?.mode === "demo" ? "simulated" : ""}`}>
-                <div className="screen-header"><span>ANALYTICAL BALANCE · USD</span><span className={`stability-lamp ${plan?.mode === "live" && !loading ? "stable" : plan?.mode === "demo" ? "simulated" : ""}`}><i />{plan?.mode === "live" && !loading ? "STABLE" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</span></div>
+                <div className="screen-header"><span>ANALYTICAL BALANCE · USD</span><span className={`stability-lamp ${plan?.mode === "live" && !plan.market.stale && !loading ? "stable" : plan?.mode === "demo" ? "simulated" : ""}`}><i />{plan?.market.stale ? "STALE" : plan?.mode === "live" && !loading ? "STABLE" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</span></div>
                 <div className="balance-equation">
                   {balanceRows.map((row) => {
                     const parts = row.value === null ? null : moneyParts(row.value);
@@ -265,14 +272,14 @@ export default function Home() {
         </div>
 
         <section className="panel manifest-panel">
-          <div className="manifest-heading"><div className="heading-with-icon"><div className="section-icon"><FileJson2 size={17} /></div><div><div className="section-kicker">03 / OUTPUT</div><h2>Manifest preview</h2></div></div><div className="manifest-meta"><Fingerprint size={16} /> DETERMINISTIC SHA-256 <span>•</span> {plan?.manifest.signature ? "SIGNED" : "UNSIGNED"}</div></div>
+          <div className="manifest-heading"><div className="heading-with-icon"><div className="section-icon"><FileJson2 size={17} /></div><div><div className="section-kicker">03 / OUTPUT</div><h2>Manifest preview</h2></div></div><div className="manifest-meta"><Fingerprint size={16} /> DETERMINISTIC SHA-256 <span>•</span> {plan?.manifest.signature ? "POLICY SIGNED" : "UNSIGNED"}</div></div>
           {plan && <WeighTicket plan={plan} />}
           <details className="raw-json">
             <summary>Raw JSON · Policy manifest / Squads batch</summary>
-            <div className="manifest-content"><div className="manifest-explainer"><div className="manifest-orb"><Fingerprint size={28} /></div><h3>Built for accountability.</h3><p>A reproducible policy fingerprint and a Squads preparation template, ready for your review.</p><div className="manifest-warning"><ShieldCheck size={15} /> {plan?.manifest.signature ? "Policy signed; template not executable" : "Policy unsigned; template not executable"}</div></div><div className="code-window"><div className="code-toolbar"><div className="tabs" role="tablist" aria-label="Raw output format"><button id="manifest-tab" role="tab" aria-selected={tab === "manifest"} aria-controls="json-preview" tabIndex={tab === "manifest" ? 0 : -1} className={tab === "manifest" ? "selected" : ""} onKeyDown={(event) => { if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); setTab("squads"); document.getElementById("squads-tab")?.focus(); } }} onClick={() => setTab("manifest")}>Policy manifest</button><button id="squads-tab" role="tab" aria-selected={tab === "squads"} aria-controls="json-preview" tabIndex={tab === "squads" ? 0 : -1} className={tab === "squads" ? "selected" : ""} onKeyDown={(event) => { if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); setTab("manifest"); document.getElementById("manifest-tab")?.focus(); } }} onClick={() => setTab("squads")}>Squads batch</button></div><div className="export-buttons"><button className="copy-button" onClick={copyPreview} disabled={!preview}>{copied ? <Check size={13} /> : <Copy size={13} />} {copied ? "COPIED" : "COPY"}</button><button className="copy-button" onClick={downloadPreview} disabled={!preview}><Download size={13} /> DOWNLOAD</button><span className="copy-status" role="status">{copied ? "Copied" : ""}</span></div></div><pre id="json-preview" tabIndex={0} role="region" aria-label="Raw JSON preview" aria-labelledby={tab === "manifest" ? "manifest-tab" : "squads-tab"}>{preview || "// A valid plan will appear here."}</pre></div></div>
+            <div className="manifest-content"><div className="manifest-explainer"><div className="manifest-orb"><Fingerprint size={28} /></div><h3>Built for accountability.</h3><p>A reproducible policy fingerprint and a Squads preparation template, ready for your review.</p><div className="manifest-warning"><ShieldCheck size={15} /> {plan?.manifest.signature ? "Policy signed; template not executable" : "Policy unsigned; template not executable"}</div></div><div className="code-window"><div className="code-toolbar"><div className="tabs" role="tablist" aria-label="Raw output format"><button id="manifest-tab" role="tab" aria-selected={tab === "manifest"} aria-controls="json-preview" tabIndex={tab === "manifest" ? 0 : -1} className={tab === "manifest" ? "selected" : ""} onKeyDown={(event) => { if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); setTab("squads"); document.getElementById("squads-tab")?.focus(); } }} onClick={() => setTab("manifest")}>Policy manifest</button><button id="squads-tab" role="tab" aria-selected={tab === "squads"} aria-controls="json-preview" tabIndex={tab === "squads" ? 0 : -1} className={tab === "squads" ? "selected" : ""} onKeyDown={(event) => { if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); setTab("manifest"); document.getElementById("manifest-tab")?.focus(); } }} onClick={() => setTab("squads")}>Squads batch</button></div><div className="export-buttons"><button className="copy-button" onClick={copyPreview} disabled={!preview || (tab === "squads" && !canExportSquads)}>{copied ? <Check size={13} /> : <Copy size={13} />} {copied ? "COPIED" : "COPY"}</button><button className="copy-button" onClick={downloadPreview} disabled={!preview || (tab === "squads" && !canExportSquads)}><Download size={13} /> DOWNLOAD</button><span className="copy-status" role="status">{copied ? "Copied" : ""}</span></div></div><pre id="json-preview" tabIndex={0} role="region" aria-label="Raw JSON preview" aria-labelledby={tab === "manifest" ? "manifest-tab" : "squads-tab"}>{preview || (plan ? "// Squads export is blocked for simulated, stale, or unverified plans." : "// A valid plan will appear here.")}</pre></div></div>
           </details>
         </section>
-        <footer><div className="footer-brand"><Scale size={14} /> TARE <span> / </span> PRECISION FOR EVERY PAYOUT</div><a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data powered by CoinGecko API</a><div className="footer-version">V 0.1.0 <span>●</span> {loading ? "UPDATING" : plan?.mode === "live" ? "LIVE DATA" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</div></footer>
+        <footer><div className="footer-brand"><Scale size={14} /> TARE <span> / </span> PRECISION FOR EVERY PAYOUT</div><a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data powered by CoinGecko API</a><div className="footer-version">V 0.1.0 <span>●</span> {loading ? "UPDATING" : plan?.market.stale ? "STALE DATA" : plan?.mode === "live" ? "LIVE DATA" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</div></footer>
       </div>
     </main>
   );

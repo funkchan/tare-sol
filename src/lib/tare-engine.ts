@@ -28,13 +28,14 @@ export const planRequestSchema = z.object({
   strategyPreference: z.enum(["GROSS_UP", "MULTI_TRANCHE", "USDC_FALLBACK"]).optional(),
   payouts: z.array(z.object({
     recipient: publicKey,
-    usd: z.number().positive().max(1_000_000_000),
+    usd: z.number().min(0.01).max(1_000_000_000),
   }).strict()).min(1).max(50),
 }).strict();
 
 export type Policy = z.infer<typeof policySchema>;
 export type PlanRequest = z.infer<typeof planRequestSchema>;
 export type TarePlan = ReturnType<typeof calculatePlan> & {
+  decimalsVerified: boolean;
   warnings: string[];
   treasury: { status: "not_requested" | "sufficient" | "insufficient" | "unavailable"; balanceUnits?: string };
 };
@@ -68,9 +69,19 @@ export function impactBps(usd: number, liquidity: number): number {
   return new Decimal(usd).div(new Decimal(liquidity).div(2).plus(usd)).mul(10_000).toNumber();
 }
 
-export function calculatePlan(input: PlanRequest, market: MarketSnapshot, decimals: number, policy: Policy = DEFAULT_POLICY, signingKey?: string) {
+export function calculatePlan(
+  input: PlanRequest,
+  market: MarketSnapshot,
+  decimals: number,
+  policy: Policy = DEFAULT_POLICY,
+  signingKey?: string,
+  decimalsVerified = market.source === "live",
+) {
   policySchema.parse(policy);
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error("Unsupported mint decimals");
+  if (!Number.isFinite(decimals) || input.payouts.some((payout) => !Number.isFinite(payout.usd))) {
+    throw new Error("Invalid payout precision or amount");
+  }
   const total = input.payouts.reduce((sum, item) => sum.plus(item.usd), new Decimal(0));
   const totalUsd = total.toNumber();
   const liquidity = market.poolLiquidityUsd;
@@ -142,22 +153,27 @@ export function calculatePlan(input: PlanRequest, market: MarketSnapshot, decima
   });
   const totalUnits = payouts.reduce((sum, item) => sum.plus(item.tokenUnits), new Decimal(0));
   const grossUsd = totalUnits.div(factor).mul(price).toNumber();
-  const manifest = policyManifest(policy, signingKey);
+  const exportEligible = market.source === "live" && !market.stale && decimalsVerified;
+  const manifest = policyManifest(policy, exportEligible ? signingKey : undefined);
+  const squadsBatch = exportEligible ? {
+    format: "squads-v4-preparation-template" as const, executable: false as const,
+    warning: "Not a Squads proposal or executable transaction. Review and construct instructions separately.",
+    policyHash: manifest.hash, tokenMint: payoutMint, decimals: payoutDecimals,
+    tranches: count, trancheIntervalHours: policy.trancheIntervalHours,
+    transfers: payouts.map(({ recipient, usd, trancheUnits }) => ({ recipient, targetUsd: usd, unitsPerTranche: trancheUnits })),
+    marketSource: market.source,
+    observedAt: market.observedAt,
+    priceUsd: fallback ? 1 : market.tokenPriceUsd,
+    decimalsVerified: true as const,
+  } : null;
   return {
-    mode: market.source, market, tokenMint: input.tokenMint, decision, reason, driftBps: drift, totalUsd, grossUsd,
+    mode: market.source, market, tokenMint: input.tokenMint, decimalsVerified, decision, reason, driftBps: drift, totalUsd, grossUsd,
     grossUpBps: (grossUsd / totalUsd - 1) * 10_000,
     estimatedTokens: totalUnits.div(factor).toNumber(), totalUnits: totalUnits.toFixed(0), decimals: payoutDecimals,
     payoutMint, tranches: count, trancheIntervalHours: policy.trancheIntervalHours,
     aggregateSlippageBps: aggregateImpact,
     trancheSlippageBps: fallback ? 0 : model(count)!.impact,
     slippageSavedUsd: fallback ? totalUsd * aggregateImpact / 10_000 : 0,
-    payouts, manifest,
-    squadsBatch: {
-      format: "squads-v4-preparation-template" as const, executable: false as const,
-      warning: "Not a Squads proposal or executable transaction. Review and construct instructions separately.",
-      policyHash: manifest.hash, tokenMint: payoutMint, decimals: payoutDecimals,
-      tranches: count, trancheIntervalHours: policy.trancheIntervalHours,
-      transfers: payouts.map(({ recipient, usd, trancheUnits }) => ({ recipient, targetUsd: usd, unitsPerTranche: trancheUnits })),
-    },
+    payouts, manifest, squadsBatch,
   };
 }

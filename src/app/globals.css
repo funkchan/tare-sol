@@ -46,6 +46,7 @@ body { font-family: var(--font-ibm-plex-sans), sans-serif; font-variant-numeric:
 .header-status > span { width: 8px; height: 8px; border-radius: 50%; background: #a4b0a7; }
 .header-status.live > span { background: var(--ok); box-shadow: 0 0 8px #4fc47d80; }
 .header-status.demo > span { background: var(--warn); }
+.header-status.stale > span { background: var(--warn); }
 .header-status.pending > span { background: #a4b0a7; }
 .breadcrumbs, .eyebrow, .section-kicker, .field-label, .usd-label, .decision-id, .manifest-meta, .network { color: var(--light-muted); }
 .field-label > span, .count, .recipient-impact, .treasury-status, .recipient-heading p, .manifest-explainer p, .footer, .presets small { color: #536057; }
@@ -135,6 +136,7 @@ body { font-family: var(--font-ibm-plex-sans), sans-serif; font-variant-numeric:
 .ticket-stamps .unsigned { color: #8a4c30; transform: rotate(-2deg); }
 .ticket-stamps .non-executable { color: #674e24; border-style: dashed; font-size: 11px; }
 .ticket-mode { font-size: 11px; }
+.ticket-mode.stale { border-style: dashed; border-color: #89672f; color: #694c1e; background: #faf4e5; }
 .manifest-warning { color: #526057; font-size: 11px; }
 .ticket-source { display: inline-block; margin-top: 17px; color: #334e3b; font-size: 11px; text-decoration: underline; text-underline-offset: 3px; }
 .raw-json { border-top: 1px solid #e8ebe7; }
