@@ -13,6 +13,15 @@ Requires Node.js 20+. Run `npm install`, copy `.env.example` to `.env.local`, co
 
 Run `npm test`, `npm run typecheck`, `npm run build`, and `npm audit --omit=dev`. Optional native dependency install scripts are explicitly denied.
 
+## Docker
+
+Build and run with your local environment configuration:
+
+```sh
+docker build -t tare .
+docker run -p 3000:3000 --env-file .env.local tare
+```
+
 ## Deployment and smoke test
 
 Set `COINGECKO_PLAN=pro` with a CoinGecko Pro API key in production when using the Pro plan. Deploy with the platform's Next.js deployment integration and configure the required environment variables server-side. After deployment, open the planner and verify the API response reports `mode === "live"` and that the selected pool and candle count are populated before relying on market data. The application marks cached market data stale and blocks Squads exports when a fresh, verified plan is unavailable.
