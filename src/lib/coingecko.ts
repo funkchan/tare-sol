@@ -8,6 +8,8 @@ export type MarketSnapshot = {
   spotVsTwapDriftBps: number;
   poolLiquidityUsd: number;
   poolAddress: string | null;
+  poolName: string | null;
+  candleCount: number;
   observedAt: string;
   warning?: string;
 };
@@ -16,7 +18,9 @@ const poolSchema = z.object({
   data: z.array(z.object({
     attributes: z.object({
       address: z.string(),
+      name: z.string().optional(),
       reserve_in_usd: z.string().nullable(),
+      volume_usd: z.object({ h24: z.string().nullable().optional() }).nullable().optional(),
       base_token_price_usd: z.string().nullable(),
       quote_token_price_usd: z.string().nullable(),
     }),
@@ -34,14 +38,16 @@ const ohlcvSchema = z.object({
 let apiTier: "demo" | "pro" | null = null;
 
 export function calculateHourlyTwap(candles: number[][], lastCompleteHour: number): number {
-  if (candles.length !== 24) throw new Error("Expected 24 complete hourly candles");
-  const sorted = [...candles].sort((a, b) => b[0] - a[0]);
-  for (let i = 0; i < 24; i++) {
-    if (sorted[i][0] !== lastCompleteHour - i * 3600 || !Number.isFinite(sorted[i][4]) || sorted[i][4] <= 0) {
-      throw new Error("Hourly candles are incomplete or invalid");
-    }
+  const closes = new Map<number, number>();
+  for (const candle of candles) {
+    const [timestamp, , , , close] = candle;
+    const age = (lastCompleteHour - timestamp) / 3600;
+    if (!Number.isInteger(age) || age < 0 || age >= 24 || !Number.isFinite(close) || close <= 0) continue;
+    if (closes.has(timestamp)) throw new Error("Hourly candles contain duplicate timestamps");
+    closes.set(timestamp, close);
   }
-  return sorted.reduce((sum, candle) => sum + candle[4], 0) / 24;
+  if (closes.size < 18) throw new Error("Expected at least 18 complete hourly candles");
+  return [...closes.values()].reduce((sum, close) => sum + close, 0) / closes.size;
 }
 
 export function spotVsTwapDriftBps(spot: number, twap: number): number {
@@ -80,32 +86,47 @@ export async function getMarketSnapshot(mint: string): Promise<MarketSnapshot> {
   }
   const pools = allPools.flatMap((pool) => {
     const liquidity = Number(pool.attributes.reserve_in_usd);
+    const volume = Number(pool.attributes.volume_usd?.h24);
     const base = pool.relationships.base_token.data.id === `solana_${mint}`;
     const quote = pool.relationships.quote_token.data.id === `solana_${mint}`;
     const price = Number(base ? pool.attributes.base_token_price_usd : quote ? pool.attributes.quote_token_price_usd : null);
-    return Number.isFinite(liquidity) && liquidity > 0 && Number.isFinite(price) && price > 0
-      ? [{ address: pool.attributes.address, liquidity, price }] : [];
+    return Number.isFinite(liquidity) && liquidity > 0 && Number.isFinite(volume) && volume > 0 && Number.isFinite(price) && price > 0
+      ? [{ address: pool.attributes.address, name: pool.attributes.name ?? pool.attributes.address, liquidity, price }] : [];
   }).sort((a, b) => b.liquidity - a.liquidity);
-  const pool = pools[0];
-  if (!pool) throw new Error("No usable pool in CoinGecko's top pools");
+  const candidates = pools.slice(0, 5);
+  if (!candidates.length) throw new Error("No liquid, nonzero-volume pool in CoinGecko's top pools");
   const lastCompleteHour = Math.floor(Date.now() / 3_600_000) * 3600 - 3600;
-  const params = new URLSearchParams({
-    aggregate: "1", limit: "24", currency: "usd", token: mint,
-    include_empty_intervals: "true", before_timestamp: String(lastCompleteHour + 3599),
-  });
-  const candles = ohlcvSchema.parse(await getJson(`/onchain/networks/solana/pools/${encodeURIComponent(pool.address)}/ohlcv/hour?${params}`));
-  const twap = calculateHourlyTwap(candles.data.attributes.ohlcv_list, lastCompleteHour);
-  return {
-    source: "live", tokenPriceUsd: pool.price, twapPriceUsd: twap,
-    spotVsTwapDriftBps: spotVsTwapDriftBps(pool.price, twap),
-    poolLiquidityUsd: pool.liquidity, poolAddress: pool.address, observedAt: new Date().toISOString(),
-  };
+  let lastError: unknown;
+  for (const pool of candidates) {
+    try {
+      const params = new URLSearchParams({
+        aggregate: "1", limit: "24", currency: "usd", token: mint,
+        include_empty_intervals: "true", before_timestamp: String(lastCompleteHour + 3599),
+      });
+      const candles = ohlcvSchema.parse(await getJson(`/onchain/networks/solana/pools/${encodeURIComponent(pool.address)}/ohlcv/hour?${params}`));
+      const candleCount = candles.data.attributes.ohlcv_list.filter(([timestamp, , , , close]) => {
+        const age = (lastCompleteHour - timestamp) / 3600;
+        return Number.isInteger(age) && age >= 0 && age < 24 && Number.isFinite(close) && close > 0;
+      }).length;
+      const twap = calculateHourlyTwap(candles.data.attributes.ohlcv_list, lastCompleteHour);
+      return {
+        source: "live", tokenPriceUsd: pool.price, twapPriceUsd: twap,
+        spotVsTwapDriftBps: spotVsTwapDriftBps(pool.price, twap),
+        poolLiquidityUsd: pool.liquidity, poolAddress: pool.address, poolName: pool.name,
+        candleCount, observedAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new Error(lastError instanceof Error ? `No top pool had at least 18 usable hourly candles: ${lastError.message}` : "No top pool had at least 18 usable hourly candles");
 }
 
 export function demoMarketSnapshot(reason: string): MarketSnapshot {
   return {
     source: "demo", tokenPriceUsd: 145.28, twapPriceUsd: 146.35,
     spotVsTwapDriftBps: spotVsTwapDriftBps(145.28, 146.35),
-    poolLiquidityUsd: 2_000_000, poolAddress: null, observedAt: new Date().toISOString(), warning: reason,
+    poolLiquidityUsd: 2_000_000, poolAddress: null, poolName: null, candleCount: 0,
+    observedAt: new Date().toISOString(), warning: reason,
   };
 }

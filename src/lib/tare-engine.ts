@@ -25,6 +25,7 @@ export const policySchema = z.object({
 export const planRequestSchema = z.object({
   tokenMint: publicKey,
   treasury: publicKey.optional(),
+  strategyPreference: z.enum(["GROSS_UP", "MULTI_TRANCHE", "USDC_FALLBACK"]).optional(),
   payouts: z.array(z.object({
     recipient: publicKey,
     usd: z.number().positive().max(1_000_000_000),
@@ -108,6 +109,21 @@ export function calculatePlan(input: PlanRequest, market: MarketSnapshot, decima
     if (found) { decision = "MULTI_TRANCHE"; count = found; reason = `Split into ${found} tranches at ${policy.trancheIntervalHours}-hour intervals to meet the modeled caps.`; }
     else { decision = "USDC_FALLBACK"; reason = "No allowed tranche count meets the slippage and gross-up caps."; }
   }
+  if (input.strategyPreference === "USDC_FALLBACK") {
+    decision = "USDC_FALLBACK";
+    reason = "Stress calibration requests settlement in USDC.";
+  } else if (input.strategyPreference === "MULTI_TRANCHE" && decision !== "USDC_FALLBACK") {
+    const found = Array.from({ length: policy.maxTranches - 1 }, (_, index) => index + 2)
+      .find((n) => { const candidate = model(n); return candidate && candidate.impact <= policy.maxSlippageBps && candidate.grossUpBps <= policy.maxGrossUpBps; });
+    if (found) {
+      decision = "MULTI_TRANCHE";
+      count = found;
+      reason = `Calibration requests ${found} tranches at ${policy.trancheIntervalHours}-hour intervals; modeled caps are met.`;
+    } else {
+      decision = "USDC_FALLBACK";
+      reason = "Requested multi-tranche calibration cannot meet modeled caps; USDC fallback selected.";
+    }
+  }
   const fallback = decision === "USDC_FALLBACK";
   const payoutDecimals = fallback ? 6 : decimals;
   const payoutMint = fallback ? USDC_MINT : input.tokenMint;
@@ -128,7 +144,7 @@ export function calculatePlan(input: PlanRequest, market: MarketSnapshot, decima
   const grossUsd = totalUnits.div(factor).mul(price).toNumber();
   const manifest = policyManifest(policy, signingKey);
   return {
-    mode: market.source, market, decision, reason, driftBps: drift, totalUsd, grossUsd,
+    mode: market.source, market, tokenMint: input.tokenMint, decision, reason, driftBps: drift, totalUsd, grossUsd,
     grossUpBps: (grossUsd / totalUsd - 1) * 10_000,
     estimatedTokens: totalUnits.div(factor).toNumber(), totalUnits: totalUnits.toFixed(0), decimals: payoutDecimals,
     payoutMint, tranches: count, trancheIntervalHours: policy.trancheIntervalHours,

@@ -8,14 +8,16 @@ const mint = "So11111111111111111111111111111111111111112";
 const input: PlanRequest = { tokenMint: mint, payouts: [{ recipient: "11111111111111111111111111111111", usd: 15000 }] };
 const market: MarketSnapshot = {
   source: "live", tokenPriceUsd: 1, twapPriceUsd: 1, spotVsTwapDriftBps: 0,
-  poolLiquidityUsd: 10_000_000, poolAddress: mint, observedAt: "2026-01-01T00:00:00Z",
+  poolLiquidityUsd: 10_000_000, poolAddress: mint, poolName: "Test pool", candleCount: 24,
+  observedAt: "2026-01-01T00:00:00Z",
 };
 
-test("hourly TWAP requires 24 complete consecutive hourly closes", () => {
+test("hourly TWAP tolerates missing closes but requires at least 18 valid hourly closes", () => {
   const candles = Array.from({ length: 24 }, (_, i) => [3600 * (24 - i), 1, 1, 1, i + 1, 1]);
   assert.equal(calculateHourlyTwap(candles, 24 * 3600), 12.5);
+  assert.equal(calculateHourlyTwap(candles.slice(0, 23), 24 * 3600), 12);
   assert.ok(Math.abs(spotVsTwapDriftBps(11, 10) - 1000) < 1e-8);
-  assert.throws(() => calculateHourlyTwap(candles.slice(1), 24 * 3600));
+  assert.throws(() => calculateHourlyTwap(candles.slice(0, 17), 24 * 3600));
   assert.throws(() => calculateHourlyTwap([...candles.slice(0, 23), candles[0]], 24 * 3600));
 });
 
@@ -36,6 +38,17 @@ test("multi-tranche sizing keeps rounded tranche impact below the policy cap", (
   assert.ok(plan.trancheSlippageBps <= DEFAULT_POLICY.maxSlippageBps);
   assert.equal(BigInt(plan.payouts[0].trancheUnits) * 2n, BigInt(plan.totalUnits));
   assert.equal(plan.trancheIntervalHours, 4);
+});
+
+test("calibration preferences select distinct routes without bypassing tranche caps", () => {
+  const grossUp = calculatePlan(input, market, 6);
+  const multi = calculatePlan({ ...input, strategyPreference: "MULTI_TRANCHE" }, market, 6);
+  const fallback = calculatePlan({ ...input, strategyPreference: "USDC_FALLBACK" }, market, 6);
+  assert.equal(grossUp.decision, "GROSS_UP");
+  assert.equal(multi.decision, "MULTI_TRANCHE");
+  assert.ok(multi.trancheSlippageBps <= DEFAULT_POLICY.maxSlippageBps);
+  assert.equal(fallback.decision, "USDC_FALLBACK");
+  assert.equal(fallback.payoutMint, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
 });
 
 test("fallback triggers on thin liquidity, drift, or caps that rounding makes impossible", () => {
