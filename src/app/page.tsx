@@ -13,7 +13,7 @@ type Recipient = { id: number; address: string; usd: string };
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const PRESETS = [
   { id: "gross-up", label: "Liquid Major · JUP · $5,000", target: "GROSS_UP", mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", amount: "5000" },
-  { id: "multi-tranche", label: "Mid-Cap · JUP · $10,000", target: "MULTI_TRANCHE", mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", amount: "10000" },
+  { id: "multi-tranche", label: "Mid-Cap · JUP · $10,000", target: "MULTI_TRANCHE", mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", amount: "10000", maxVolatilityBps: 500 },
   { id: "fallback", label: "Stress Test · BONK · $150,000", target: "USDC_FALLBACK", mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", amount: "150000" },
 ];
 const initialRecipients: Recipient[] = [
@@ -64,7 +64,9 @@ export default function Home() {
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const removeButtonRefs = useRef(new Map<number, HTMLButtonElement>());
   const pendingRemoveFocus = useRef<number | "add" | null>(null);
-  const strategyPreference = PRESETS.find((preset) => preset.id === activePreset)?.target;
+  const activeScenario = PRESETS.find((preset) => preset.id === activePreset);
+  const strategyPreference = activeScenario?.target;
+  const maxVolatilityBps = activeScenario?.maxVolatilityBps;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -79,6 +81,7 @@ export default function Home() {
             tokenMint: mint,
             payouts: recipients.map(({ address, usd }) => ({ recipient: address, usd: Number(usd) })),
             ...(strategyPreference ? { strategyPreference } : {}),
+            ...(maxVolatilityBps ? { maxVolatilityBps } : {}),
             ...(treasury ? { treasury } : {}),
           }),
           signal: controller.signal,
@@ -99,7 +102,7 @@ export default function Home() {
       }
     }, 350);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [mint, recipients, treasury, strategyPreference]);
+  }, [mint, recipients, treasury, strategyPreference, maxVolatilityBps]);
 
   useEffect(() => {
     if (pendingRemoveFocus.current === null) return;
@@ -232,7 +235,6 @@ export default function Home() {
                     </div>;
                   })}
                 </div>
-                {plan?.mode === "demo" && <span className="lcd-simulated-stamp">SIMULATED</span>}
                 <div className="balance-beam">
                   <div className="beam-labels"><span>NET + TARE = GROSS</span><span>TARE / NET {plan ? `${number(tareRatio, 2)}%` : "—"}</span></div>
                   <div className="beam-track"><i style={{ width: `${Math.min(100, tareRatio * 10)}%` }} /></div>

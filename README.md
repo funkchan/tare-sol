@@ -27,7 +27,7 @@ If market lookup fails or the hourly series is incomplete, the planner displays 
 
 The default policy limits modeled per-tranche slippage to 150 bps, absolute drift to 300 bps and gross-up to 10%. A 1,000 bps single-batch slippage trigger selects USDC; otherwise the planner tests up to four tranches four hours apart, and falls back if none satisfy the limits. Tranches assume the pool recovers between sales; no scheduler exists. The AMM estimate is a simple single-pool constant-product heuristic based on half the reported USD liquidity. It is not a guaranteed upper bound, DEX quote or guarantee of recipient proceeds: fees, concentrated liquidity, price changes, token extensions, price impact from other trades and actual routing are excluded. Fallback savings compare modeled original-token slippage with **zero** USDC exit cost, not a live USDC quote.
 
-Calibration presets select real mints, sample amounts and a strategy preference. Multi-tranche mode is selected only when its modeled caps are met; otherwise the planner falls back to USDC. Replace the sample recipient address before using any output.
+Calibration presets select real mints, sample amounts and a strategy preference. The multi-tranche demonstration allows up to 500 bps of market drift while still enforcing modeled slippage and gross-up caps; otherwise the planner falls back to USDC. Pool ranking prefers strongly liquid USDC, USDT, USD or SOL quote pools when available. Replace the sample recipient address before using any output.
 
 ## Manifests and safety
 

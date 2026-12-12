@@ -89,7 +89,6 @@ body { font-family: var(--font-ibm-plex-sans), sans-serif; font-variant-numeric:
 .beam-track::before { content: ""; position: absolute; left: 50%; top: -4px; height: 13px; border-left: 1px solid #63816a; }
 .beam-track i { display: block; height: 100%; background: #678e70; transition: width .25s ease; }
 .screen-bottom { color: #45644d; font-size: 10px; }
-.lcd-simulated-stamp { position: absolute; top: 50%; right: 12px; transform: translateY(-50%) rotate(-8deg); border: 2px solid #81602b; padding: 4px 8px; color: #725322; background: #e6dfc899; font: 700 11px var(--font-ibm-plex-mono), monospace; letter-spacing: 1.2px; }
 .guardrail-gauges { display: grid; gap: 11px; padding: 14px 2px 12px; border-bottom: 1px solid #465049; }
 .gauge-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; color: #d2ddd3; }
 .gauge-label { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; }
@@ -176,4 +175,12 @@ footer > div { color: #435248; }
   .app-shell, .workspace, .manifest-panel { display: block !important; width: 100% !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: #fff !important; box-shadow: none !important; }
   .weigh-ticket { width: 100%; margin: 0; box-shadow: none; break-inside: avoid; }
   .ticket-source { color: #111; }
+}
+.token-field:not(.treasury-field) { height: auto; min-height: 58px; padding-block: 8px; }
+.token-logo { flex: 0 0 32px; display: grid; place-items: center; font-size: 9.5px; font-weight: 700; line-height: 1; letter-spacing: .02em; white-space: nowrap; }
+.token-name span { white-space: nowrap; }
+@media (max-width: 560px) {
+  .breakdown-row { gap: 8px 12px; flex-wrap: wrap; }
+  .breakdown-row > span { flex: 1 1 155px; min-width: 0; }
+  .breakdown-row > strong { flex: 0 1 auto; min-width: 0; margin-left: auto; text-align: right; overflow-wrap: anywhere; }
 }

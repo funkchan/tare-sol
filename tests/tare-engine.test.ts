@@ -51,6 +51,22 @@ test("calibration preferences select distinct routes without bypassing tranche c
   assert.equal(fallback.payoutMint, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
 });
 
+test("multi-tranche calibration allows volatility up to its configured 500 bps ceiling", () => {
+  const calibrated = calculatePlan({
+    ...input,
+    strategyPreference: "MULTI_TRANCHE",
+    maxVolatilityBps: 500,
+  }, { ...market, spotVsTwapDriftBps: 400 }, 6);
+  const overLimit = calculatePlan({
+    ...input,
+    strategyPreference: "MULTI_TRANCHE",
+    maxVolatilityBps: 500,
+  }, { ...market, spotVsTwapDriftBps: 501 }, 6);
+
+  assert.equal(calibrated.decision, "MULTI_TRANCHE");
+  assert.equal(overLimit.decision, "USDC_FALLBACK");
+});
+
 test("demo and unverified plans cannot be signed or exported as Squads templates", () => {
   const keys = generateKeyPairSync("ed25519");
   const signingKey = keys.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");

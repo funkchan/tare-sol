@@ -26,6 +26,7 @@ export const planRequestSchema = z.object({
   tokenMint: publicKey,
   treasury: publicKey.optional(),
   strategyPreference: z.enum(["GROSS_UP", "MULTI_TRANCHE", "USDC_FALLBACK"]).optional(),
+  maxVolatilityBps: z.number().int().min(1).max(500).optional(),
   payouts: z.array(z.object({
     recipient: publicKey,
     usd: z.number().min(0.01).max(1_000_000_000),
@@ -87,6 +88,9 @@ export function calculatePlan(
   const liquidity = market.poolLiquidityUsd;
   const aggregateImpact = impactBps(totalUsd, liquidity);
   const drift = market.spotVsTwapDriftBps;
+  const maxVolatilityBps = input.strategyPreference === "MULTI_TRANCHE"
+    ? input.maxVolatilityBps ?? policy.maxTwapDriftBps
+    : policy.maxTwapDriftBps;
   const protectedPrice = Decimal.min(market.tokenPriceUsd, market.twapPriceUsd);
   const reserve = new Decimal(liquidity).div(2);
   let decision: "GROSS_UP" | "MULTI_TRANCHE" | "USDC_FALLBACK" = "GROSS_UP";
@@ -110,7 +114,7 @@ export function calculatePlan(
     };
   }
   const single = model(1);
-  if (Math.abs(drift) > policy.maxTwapDriftBps) {
+  if (Math.abs(drift) > maxVolatilityBps) {
     decision = "USDC_FALLBACK"; reason = "Absolute spot-versus-TWAP drift exceeds policy.";
   } else if (aggregateImpact >= policy.fallbackSlippageBps) {
     decision = "USDC_FALLBACK"; reason = "Single-batch estimated slippage exceeds the fallback trigger.";

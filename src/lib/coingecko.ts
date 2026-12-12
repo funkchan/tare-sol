@@ -37,6 +37,18 @@ const ohlcvSchema = z.object({
     ohlcv_list: z.array(z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])),
   }) }),
 });
+const PREFERRED_QUOTE_MINTS = new Map([
+  ["solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "USDC"],
+  ["solana_Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", "USDT"],
+  ["solana_So11111111111111111111111111111111111111112", "SOL"],
+]);
+const TOKEN_SYMBOLS = new Map([
+  ["So11111111111111111111111111111111111111112", "SOL"],
+  ["JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "JUP"],
+  ["jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL", "JTO"],
+  ["DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", "BONK"],
+  ["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "USDC"],
+]);
 type ApiTier = "demo" | "pro";
 type CachedSnapshot = { snapshot: MarketSnapshot; cachedAt: number };
 const apiTier: { value: ApiTier | null } = { value: null };
@@ -149,15 +161,32 @@ async function fetchMarketSnapshot(mint: string, signal: AbortSignal): Promise<M
       break;
     }
   }
-  const pools = allPools.flatMap((pool) => {
+  const parsedPools = allPools.flatMap((pool) => {
     const liquidity = Number(pool.attributes.reserve_in_usd);
     const volume = Number(pool.attributes.volume_usd?.h24);
-    const base = pool.relationships.base_token.data.id === `solana_${mint}`;
+    const baseTokenId = pool.relationships.base_token.data.id;
+    const quoteTokenId = pool.relationships.quote_token.data.id;
+    const base = baseTokenId === `solana_${mint}`;
     const quote = pool.relationships.quote_token.data.id === `solana_${mint}`;
     const price = Number(base ? pool.attributes.base_token_price_usd : quote ? pool.attributes.quote_token_price_usd : null);
+    const poolNameParts = (pool.attributes.name ?? "").split("/").map((part) => part.trim());
+    const baseName = (poolNameParts[0] ?? "").toUpperCase();
+    const quoteName = (poolNameParts.at(-1) ?? "").toUpperCase();
+    const quoteSymbol = PREFERRED_QUOTE_MINTS.get(quoteTokenId) ?? quoteName;
+    const requestedSymbol = TOKEN_SYMBOLS.get(mint);
+    const requestedAssetIsBase = base || Boolean(requestedSymbol && baseName.includes(requestedSymbol));
+    const quotePriority = quoteTokenId === `solana_${mint}` || quoteSymbol === requestedSymbol ? 0
+      : quoteSymbol === "USDC" || quoteSymbol === "USDT" || quoteSymbol === "USD" ? 2
+        : quoteSymbol === "SOL" ? 1 : 0;
     return Number.isFinite(liquidity) && liquidity > 0 && Number.isFinite(volume) && volume > 0 && Number.isFinite(price) && price > 0
-      ? [{ address: pool.attributes.address, name: pool.attributes.name ?? pool.attributes.address, liquidity, price }] : [];
-  }).sort((a, b) => b.liquidity - a.liquidity);
+      ? [{ address: pool.attributes.address, name: pool.attributes.name ?? pool.attributes.address, liquidity, price, quotePriority, requestedAssetIsBase }] : [];
+  });
+  const strongestLiquidity = Math.max(...parsedPools.map((pool) => pool.liquidity));
+  const pools = parsedPools.map((pool) => ({
+    ...pool,
+    quotePriority: pool.liquidity >= strongestLiquidity * 0.5 ? pool.quotePriority : 0,
+    requestedBasePriority: pool.requestedAssetIsBase ? 1 : 0,
+  })).sort((a, b) => b.quotePriority - a.quotePriority || b.requestedBasePriority - a.requestedBasePriority || b.liquidity - a.liquidity);
   const candidates = pools.slice(0, 5);
   if (!candidates.length) throw new Error("No liquid, nonzero-volume pool in CoinGecko's top pools");
   const lastCompleteHour = Math.floor(Date.now() / 3_600_000) * 3600 - 3600;

@@ -46,6 +46,47 @@ test("skips zero-volume pools and selects the first pool with at least 18 hourly
   }
 });
 
+test("prefers strongly liquid USDC-quoted SOL pools over SOL as the quote asset", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.COINGECKO_API_KEY;
+  process.env.COINGECKO_API_KEY = "test-key";
+  const mint = "So11111111111111111111111111111111111111112";
+  let selectedPool = "";
+  globalThis.fetch = async (url) => {
+    const parsed = new URL(String(url));
+    if (parsed.pathname.endsWith("/pools")) {
+      return Response.json({ data: [
+        {
+          attributes: { address: "monero-sol", name: "MONERO / SOL", reserve_in_usd: "1000000", volume_usd: { h24: "1000" }, base_token_price_usd: "2", quote_token_price_usd: "3" },
+          relationships: { base_token: { data: { id: "solana_monero" } }, quote_token: { data: { id: `solana_${mint}` } } },
+        },
+        {
+          attributes: { address: "sol-usdc", name: "SOL / USDC", reserve_in_usd: "600000", volume_usd: { h24: "800" }, base_token_price_usd: "150", quote_token_price_usd: "1" },
+          relationships: {
+            base_token: { data: { id: `solana_${mint}` } },
+            quote_token: { data: { id: "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" } },
+          },
+        },
+      ] });
+    }
+    selectedPool = parsed.pathname.includes("/sol-usdc/") ? "sol-usdc" : "monero-sol";
+    const lastHour = Number(parsed.searchParams.get("before_timestamp")) - 3599;
+    return Response.json({ data: { attributes: {
+      ohlcv_list: Array.from({ length: 24 }, (_, i) => [lastHour - i * 3600, 1, 1, 1, 150, 0]),
+    } } });
+  };
+  try {
+    const result = await getMarketSnapshot(mint);
+    assert.equal(result.poolAddress, "sol-usdc");
+    assert.equal(result.poolName, "SOL / USDC");
+    assert.equal(selectedPool, "sol-usdc");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.COINGECKO_API_KEY;
+    else process.env.COINGECKO_API_KEY = originalKey;
+  }
+});
+
 test("uses explicit API plan, retries a 429 once, coalesces requests, and marks stale fallback", async () => {
   const originalFetch = globalThis.fetch;
   const originalKey = process.env.COINGECKO_API_KEY;
