@@ -8,7 +8,7 @@ Try Tare at [tare.selfhosters.me](https://tare.selfhosters.me).
 
 ## How CoinGecko API is used
 
-All CoinGecko calls run server-side. Tare searches up to two pages of Solana pools for the selected mint, prioritizes suitable quote pools, then ranks candidates by reported reserves and tries pools with enough recent hourly candles. It averages up to 24 complete hourly closes for an approximate 24-hour TWAP, compares the pool spot price with that estimate for drift, and uses the pool's reported liquidity in its slippage model. The selected pool and candle count are shown with the plan.
+All CoinGecko calls run server-side. Tare searches up to two pages of Solana pools for the selected mint, prioritizes suitable quote pools, then ranks candidates by reported reserves and tries pools with enough recent hourly candles. It averages up to 24 complete hourly closes for an hourly-sampled 24-hour TWAP approximation (not an exact continuous-time TWAP), compares the pool spot price with that estimate for drift, and uses the pool's reported liquidity in its slippage model. The selected pool and candle count are shown with the plan.
 
 `COINGECKO_PLAN` explicitly selects the Demo or Pro host and key header. If it is unset, Tare starts with Demo, remembers the first successful tier, and tries the other tier after an HTTP 400 or 401. A last-good snapshot is cached per mint for up to 15 minutes and is shown as stale only if a refresh fails; concurrent requests for the same mint share a fetch.
 
