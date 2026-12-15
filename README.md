@@ -57,10 +57,14 @@ docker build -t tare .
 docker run -p 127.0.0.1:3000:3000 --init --restart unless-stopped --env-file .env.local tare
 ```
 
-For a direct standalone production run, build and start the generated server:
+For a direct standalone production run, export the required runtime environment variables in your shell first, then build, copy the static assets, and start the generated server:
 
 ```sh
-npm run build && node .next/standalone/server.js
+npm run build
+mkdir -p .next/standalone/.next
+cp -R .next/static .next/standalone/.next/
+cp -R public .next/standalone/ 2>/dev/null || true
+node .next/standalone/server.js
 ```
 
 Keep port 3000 bound to localhost and run the container behind Cloudflare Tunnel; do not expose port 3000 publicly. Docker's `--env-file` does not strip quotes or an `export` prefix, so use plain `KEY=value` lines. Values supplied through `--env-file` are visible in `docker inspect`, including `TARE_POLICY_SIGNING_KEY`. The app reads this key from `process.env.TARE_POLICY_SIGNING_KEY`, not a mounted secret file; in production, prefer injecting it as an environment variable from a Kubernetes Secret or orchestrator secret.
