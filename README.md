@@ -2,6 +2,41 @@
 
 Tare explores Solana payout planning with CoinGecko Onchain data, Alchemy RPC and a policy-driven gross-up, tranche or USDC fallback decision. It does **not** submit transactions.
 
+## Live demo
+
+Try Tare at [tare.selfhosters.me](https://tare.selfhosters.me).
+
+## How CoinGecko API is used
+
+All CoinGecko calls run server-side. Tare searches up to two pages of Solana pools for the selected mint, prioritizes suitable quote pools, then ranks candidates by reported reserves and tries pools with enough recent hourly candles. It averages up to 24 complete hourly closes for an approximate 24-hour TWAP, compares the pool spot price with that estimate for drift, and uses the pool's reported liquidity in its slippage model. The selected pool and candle count are shown with the plan.
+
+`COINGECKO_PLAN` explicitly selects the Demo or Pro host and key header. If it is unset, Tare starts with Demo, remembers the first successful tier, and tries the other tier after an HTTP 400 or 401. A last-good snapshot is cached per mint for up to 15 minutes and is shown as stale only if a refresh fails; concurrent requests for the same mint share a fetch.
+
+## How Solana is used
+
+Tare reads Solana mainnet through Alchemy RPC to verify the mint account's decimals and recognize both the original SPL Token program and Token-2022. If a treasury owner is supplied, it also reads that owner's non-frozen token balance for the planned payout mint. For eligible live data, Tare outputs an unsigned Squads v4 preparation template for review; it is not an executable transaction or a Squads proposal. No transactions are sent.
+
+## How Tare acts as an agent
+
+On each plan request, Tare requests live CoinGecko market data and Solana mint details, then autonomously applies policy thresholds: by default, 150 bps modeled slippage, 300 bps absolute spot-versus-TWAP drift, and a 10% gross-up cap. It chooses gross-up, multi-tranche (testing up to four tranches), or USDC fallback without requiring the user to select an outcome; drift breaches or a 1,000 bps single-batch slippage trigger force fallback, while calibration presets can request a strategy subject to the applicable guardrails. The selected outcome and its reason appear in the **Decision log**. Market-derived figures trace to the selected CoinGecko pool and its displayed candles. Tare uses no LLM.
+
+## Screenshots
+
+<figure>
+  <img src="docs/screenshots/desktop.png" alt="Tare desktop view, first viewport">
+  <figcaption>Desktop — first viewport.</figcaption>
+</figure>
+
+<figure>
+  <img src="docs/screenshots/desktop-full.png" alt="Tare full desktop view">
+  <figcaption>Desktop — full page.</figcaption>
+</figure>
+
+<figure>
+  <img src="docs/screenshots/mobile.png" alt="Tare mobile view" width="320">
+  <figcaption>Mobile — 320 pixels wide.</figcaption>
+</figure>
+
 ## Setup
 
 Requires Node.js 20+. Run `npm install`, copy `.env.example` to `.env.local`, configure the keys, and run `npm run dev`. Open http://localhost:3000.
@@ -20,6 +55,12 @@ The standalone Docker image is the canonical production deployment method. Build
 ```sh
 docker build -t tare .
 docker run -p 127.0.0.1:3000:3000 --init --restart unless-stopped --env-file .env.local tare
+```
+
+For a direct standalone production run, build and start the generated server:
+
+```sh
+npm run build && node .next/standalone/server.js
 ```
 
 Keep port 3000 bound to localhost and run the container behind Cloudflare Tunnel; do not expose port 3000 publicly. Docker's `--env-file` does not strip quotes or an `export` prefix, so use plain `KEY=value` lines. Values supplied through `--env-file` are visible in `docker inspect`, including `TARE_POLICY_SIGNING_KEY`. The app reads this key from `process.env.TARE_POLICY_SIGNING_KEY`, not a mounted secret file; in production, prefer injecting it as an environment variable from a Kubernetes Secret or orchestrator secret.
