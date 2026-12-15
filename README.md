@@ -13,9 +13,20 @@ Requires Node.js 20+. Run `npm install`, copy `.env.example` to `.env.local`, co
 
 Run `npm test`, `npm run typecheck`, `npm run build`, and `npm audit --omit=dev`. Optional native dependency install scripts are explicitly denied.
 
+## Docker
+
+The standalone Docker image is the canonical production deployment method. Build and run with your local environment configuration:
+
+```sh
+docker build -t tare .
+docker run -p 127.0.0.1:3000:3000 --init --restart unless-stopped --env-file .env.local tare
+```
+
+Keep port 3000 bound to localhost and run the container behind Cloudflare Tunnel; do not expose port 3000 publicly. Docker's `--env-file` does not strip quotes or an `export` prefix, so use plain `KEY=value` lines. Values supplied through `--env-file` are visible in `docker inspect`, including `TARE_POLICY_SIGNING_KEY`. The app reads this key from `process.env.TARE_POLICY_SIGNING_KEY`, not a mounted secret file; in production, prefer injecting it as an environment variable from a Kubernetes Secret or orchestrator secret.
+
 ## Deployment and smoke test
 
-Set `COINGECKO_PLAN=pro` with a CoinGecko Pro API key in production when using the Pro plan. Deploy with the platform's Next.js deployment integration and configure the required environment variables server-side. After deployment, open the planner and verify the API response reports `mode === "live"` and that the selected pool and candle count are populated before relying on market data. The application marks cached market data stale and blocks Squads exports when a fresh, verified plan is unavailable.
+Set `COINGECKO_PLAN=pro` with a CoinGecko Pro API key in production when using the Pro plan. Deploy the standalone Docker image behind Cloudflare Tunnel and configure the required runtime environment variables securely. After deployment, open the planner and verify the API response reports `mode === "live"` and that the selected pool and candle count are populated before relying on market data. The application marks cached market data stale and blocks Squads exports when a fresh, verified plan is unavailable.
 
 [Data powered by CoinGecko API](https://www.coingecko.com/en/api)
 
