@@ -54,6 +54,7 @@ type CachedSnapshot = { snapshot: MarketSnapshot; cachedAt: number };
 const apiTier: { value: ApiTier | null } = { value: null };
 const lastGood = new Map<string, CachedSnapshot>();
 const inFlight = new Map<string, Promise<MarketSnapshot>>();
+const FRESH_CACHE_TTL_MS = 60_000;
 const CACHE_TTL_MS = 15 * 60_000;
 const MAX_CACHED_MINTS = 100;
 const REQUEST_BUDGET_MS = 12_000;
@@ -235,6 +236,8 @@ function trimCache<T>(cache: Map<string, T>, maxSize: number) {
 export async function getMarketSnapshot(mint: string): Promise<MarketSnapshot> {
   const current = inFlight.get(mint);
   if (current) return current;
+  const cached = lastGood.get(mint);
+  if (cached && Date.now() - cached.cachedAt <= FRESH_CACHE_TTL_MS) return cached.snapshot;
   const controller = AbortSignal.timeout(REQUEST_BUDGET_MS);
   const request = fetchMarketSnapshot(mint, controller)
     .then((snapshot) => {

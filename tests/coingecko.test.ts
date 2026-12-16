@@ -89,11 +89,12 @@ test("prefers strongly liquid USDC-quoted SOL pools over SOL as the quote asset"
 
 test("uses explicit API plan, retries a 429 once, coalesces requests, and marks stale fallback", async () => {
   const originalFetch = globalThis.fetch;
+  const originalNow = Date.now;
   const originalKey = process.env.COINGECKO_API_KEY;
   const originalPlan = process.env.COINGECKO_PLAN;
   process.env.COINGECKO_API_KEY = "test-key";
   process.env.COINGECKO_PLAN = "pro";
-  const mint = "So11111111111111111111111111111111111111112";
+  const mint = "11111111111111111111111111111111";
   const requested: { host: string; keyHeader: string | null }[] = [];
   let pool429s = 0;
   globalThis.fetch = async (url, init) => {
@@ -129,12 +130,19 @@ test("uses explicit API plan, retries a 429 once, coalesces requests, and marks 
     assert.ok(requested.every(({ host, keyHeader }) => host === "pro-api.coingecko.com" && keyHeader === "pro"));
     assert.equal(requested.filter(({ host }) => host === "pro-api.coingecko.com").length, 3);
 
+    const fetchesAfterSuccess = requested.length;
+    const fresh = await getMarketSnapshot(mint);
+    assert.equal(fresh.stale, undefined);
+    assert.equal(requested.length, fetchesAfterSuccess);
+
     globalThis.fetch = async () => { throw new Error("offline"); };
+    Date.now = () => originalNow() + 61_000;
     const stale = await getMarketSnapshot(mint);
     assert.equal(stale.stale, true);
     assert.match(stale.warning ?? "", /STALE DATA/);
   } finally {
     globalThis.fetch = originalFetch;
+    Date.now = originalNow;
     if (originalKey === undefined) delete process.env.COINGECKO_API_KEY;
     else process.env.COINGECKO_API_KEY = originalKey;
     if (originalPlan === undefined) delete process.env.COINGECKO_PLAN;

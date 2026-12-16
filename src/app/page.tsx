@@ -10,6 +10,7 @@ import type { TarePlan } from "@/lib/tare-engine";
 import WeighTicket, { symbolForMint } from "./WeighTicket";
 
 type Recipient = { id: number; address: string; usd: string };
+type PayoutFieldErrors = Record<number, { recipient?: string; usd?: string }>;
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const PRESETS = [
   { id: "gross-up", label: "Liquid Major · JUP · $5,000", target: "GROSS_UP", mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", amount: "5000" },
@@ -23,6 +24,10 @@ const initialRecipients: Recipient[] = [
 ];
 const usd = (value: number) => value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const number = (value: number, digits = 2) => value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const price = (value: number) => value.toLocaleString("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: value >= 1 ? 6 : Math.min(20, Math.max(6, 5 - Math.floor(Math.log10(Math.abs(value))))),
+});
 const compactUsd = (value: number) => new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2,
 }).format(value);
@@ -32,6 +37,55 @@ const moneyParts = (value: number) => {
 };
 const gaugeStatus = (value: number | null, threshold: number) =>
   value === null ? "ok" : value > threshold ? "breach" : value >= threshold * 0.8 ? "warn" : "ok";
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function validationErrors(details: unknown) {
+  const detail = asRecord(details);
+  const flattened = asRecord(detail?.fieldErrors);
+  const fields: Record<string, string[]> = {};
+  const payouts: PayoutFieldErrors = {};
+  const issues = Array.isArray(detail?.issues) ? detail.issues : [];
+  let hasPayoutIssue = false;
+
+  for (const [field, rawMessages] of Object.entries(flattened ?? {})) {
+    if (!Array.isArray(rawMessages) || rawMessages.length === 0) continue;
+    if (field === "payouts") continue;
+    const message = field === "tokenMint"
+      ? "Enter a valid Solana token mint address."
+      : field === "treasury"
+        ? "Enter a valid Solana wallet address."
+        : rawMessages.find((item): item is string => typeof item === "string");
+    if (message) fields[field] = [message];
+  }
+
+  for (const rawIssue of issues) {
+    const issue = asRecord(rawIssue);
+    if (!issue || !Array.isArray(issue.path)) continue;
+    const [root, index, field] = issue.path;
+    if (root !== "payouts") continue;
+    hasPayoutIssue = true;
+    if (typeof index !== "number" || !Number.isInteger(index)) continue;
+    const fieldErrors = payouts[index] ?? {};
+    if (field === "recipient") fieldErrors.recipient = "Enter a valid Solana wallet address.";
+    else if (field === "usd") fieldErrors.usd = issue.code === "too_small"
+      ? "Enter an amount of at least $0.01."
+      : issue.code === "too_big"
+        ? "Enter an amount of $1,000,000,000 or less."
+        : "Enter a valid USD amount.";
+    else fields.payouts = ["Review the recipient wallet addresses and amounts."];
+    payouts[index] = fieldErrors;
+  }
+
+  if (!hasPayoutIssue && Array.isArray(flattened?.payouts) && flattened.payouts.length > 0) {
+    fields.payouts = ["Review the recipient wallet addresses and amounts."];
+  }
+  return { fields, payouts, hasDetails: Boolean(flattened && Object.keys(flattened).length) || issues.length > 0 };
+}
 
 function GuardrailGauge({ label, value, reading, limit, threshold }: { label: string; value: number | null; reading: string; limit: number; threshold: string }) {
   const status = gaugeStatus(value, limit);
@@ -56,11 +110,14 @@ export default function Home() {
   const [plan, setPlan] = useState<TarePlan | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [retryKey, setRetryKey] = useState(0);
   const [tab, setTab] = useState<"manifest" | "squads">("manifest");
   const [copied, setCopied] = useState(false);
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const [payoutFieldErrors, setPayoutFieldErrors] = useState<PayoutFieldErrors>({});
   const readoutRef = useRef<HTMLElement>(null);
+  const [errorKind, setErrorKind] = useState<"validation" | "retryable" | "local" | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const removeButtonRefs = useRef(new Map<number, HTMLButtonElement>());
   const pendingRemoveFocus = useRef<number | "add" | null>(null);
@@ -72,7 +129,11 @@ export default function Home() {
     const controller = new AbortController();
     setLoading(true);
     setError("");
+    setErrorKind(null);
     const timer = setTimeout(async () => {
+      const focusedField = document.activeElement instanceof HTMLInputElement
+        ? document.activeElement
+        : null;
       try {
         const response = await fetch("/api/plan", {
           method: "POST",
@@ -86,23 +147,46 @@ export default function Home() {
           }),
           signal: controller.signal,
         });
-        const data = await response.json();
+        const data: unknown = await response.json();
+        const responseData = asRecord(data);
         if (!response.ok) {
-          setFieldErrors(data.details?.fieldErrors ?? {});
-          throw new Error(data.error || "Could not calculate the plan");
+          const validation = validationErrors(responseData?.details);
+          if (response.status >= 500 || response.status === 429
+            || (typeof responseData?.error === "string" && /internal error/i.test(responseData.error))) {
+            setError("Couldn't load market data. Please retry.");
+            setErrorKind("retryable");
+          } else if (response.status === 400 && validation.hasDetails) {
+            setFieldErrors(validation.fields);
+            setPayoutFieldErrors(validation.payouts);
+            setError("Invalid payout request");
+            setErrorKind("validation");
+          } else {
+            setError(typeof responseData?.error === "string" ? responseData.error : "Could not calculate the plan.");
+            setErrorKind("local");
+          }
+          if (document.activeElement === document.body && focusedField?.isConnected) {
+            focusedField.focus({ preventScroll: true });
+          }
+          return;
         }
-        setPlan(data);
+        setPlan(data as TarePlan);
         setError("");
+        setErrorKind(null);
         setFieldErrors({});
+        setPayoutFieldErrors({});
       } catch (caught) {
         if (controller.signal.aborted) return;
-        setError(caught instanceof Error ? caught.message : "Could not calculate the plan");
+        setError("Couldn't load market data. Please retry.");
+        setErrorKind("retryable");
+        if (document.activeElement === document.body && focusedField?.isConnected) {
+          focusedField.focus({ preventScroll: true });
+        }
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
     }, 350);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [mint, recipients, treasury, strategyPreference, maxVolatilityBps]);
+  }, [mint, recipients, treasury, strategyPreference, maxVolatilityBps, retryKey]);
 
   useEffect(() => {
     if (pendingRemoveFocus.current === null) return;
@@ -117,12 +201,14 @@ export default function Home() {
   const updateRecipient = (id: number, field: "address" | "usd", value: string) => {
     setActivePreset(null);
     setFieldErrors({});
+    setPayoutFieldErrors({});
     setRecipients((current) => current.map((recipient) => recipient.id === id ? { ...recipient, [field]: value } : recipient));
   };
   const choosePreset = (preset: typeof PRESETS[number]) => {
     setActivePreset(preset.id);
     setMint(preset.mint);
     setFieldErrors({});
+    setPayoutFieldErrors({});
     setRecipients([{ id: 1, address: "11111111111111111111111111111111", usd: preset.amount }]);
     if (window.matchMedia("(max-width: 760px)").matches) {
       const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
@@ -134,6 +220,7 @@ export default function Home() {
     const nextFocusId = recipients[index + 1]?.id ?? recipients[index - 1]?.id;
     setActivePreset(null);
     setFieldErrors({});
+    setPayoutFieldErrors({});
     pendingRemoveFocus.current = nextFocusId ?? "add";
     setRecipients((current) => current.filter((item) => item.id !== id));
   };
@@ -152,6 +239,7 @@ export default function Home() {
       setTimeout(() => setCopied(false), 2000);
     } catch {
       setError("Could not copy to clipboard. Select the JSON to copy it manually.");
+      setErrorKind("local");
     }
   }, [preview]);
   const downloadPreview = () => {
@@ -176,7 +264,7 @@ export default function Home() {
       <header className="topbar">
         <div className="brand"><div className="brand-mark"><Scale size={19} strokeWidth={2.2} /></div><span>tare<span className="brand-dot">.</span></span><i /></div>
         <div className="header-center"><span className="header-pip" /> TARE · ANALYTICAL PAYMASTER</div>
-        <div className={`header-status ${plan?.market.stale ? "stale" : plan?.mode ?? "pending"}`}><span /> {loading && plan ? "UPDATING" : plan?.market.stale ? "STALE DATA" : plan?.mode === "live" ? "LIVE DATA" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</div>
+        <div className={`header-status ${errorKind === "retryable" ? "pending" : plan?.market.stale ? "stale" : plan?.mode ?? "pending"}`}><span /> {loading && plan ? "UPDATING" : errorKind === "retryable" ? "UNAVAILABLE" : plan?.market.stale ? "STALE DATA" : plan?.mode === "live" ? "LIVE DATA" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</div>
       </header>
 
       <div className="workspace">
@@ -195,18 +283,18 @@ export default function Home() {
               <div className="panel-heading"><div className="heading-with-icon"><div className="section-icon"><Wallet size={17} /></div><div><div className="section-kicker">01 / SETUP</div><h2>Payout details</h2></div></div><SlidersHorizontal size={16} className="muted-icon" /></div>
               <div className="panel-body">
                 <div className="field-label"><label htmlFor="mint">PAYOUT TOKEN MINT</label><span>SOLANA MAINNET</span></div>
-                <div className="token-field"><div className="token-logo">{symbolForMint(mint)}</div><div className="token-name"><strong>{symbolForMint(mint)} token</strong><span>Solana address</span></div><input id="mint" value={mint} onChange={(event) => { setActivePreset(null); setFieldErrors({}); setMint(event.target.value); }} spellCheck={false} aria-label="Payout token mint" aria-invalid={Boolean(fieldErrors.tokenMint?.length)} aria-describedby={fieldErrors.tokenMint?.length ? "mint-error" : undefined} /><ChevronDown size={15} /></div>
+                <div className="token-field"><div className="token-logo">{symbolForMint(mint)}</div><div className="token-name"><strong>{symbolForMint(mint)} token</strong><span>Solana address</span></div><input id="mint" value={mint} onChange={(event) => { setActivePreset(null); setFieldErrors({}); setPayoutFieldErrors({}); setMint(event.target.value); }} spellCheck={false} aria-label="Payout token mint" aria-invalid={Boolean(fieldErrors.tokenMint?.length)} aria-describedby={fieldErrors.tokenMint?.length ? "mint-error" : undefined} /><ChevronDown size={15} /></div>
                 {fieldErrors.tokenMint?.length ? <p className="field-error" id="mint-error">{fieldErrors.tokenMint.join(" ")}</p> : null}
                 <div className="field-label treasury-label"><label htmlFor="treasury">TREASURY OWNER <span>(OPTIONAL)</span></label></div>
-                <div className="token-field treasury-field"><input id="treasury" value={treasury} onChange={(event) => { setFieldErrors({}); setTreasury(event.target.value); }} placeholder="Solana wallet address" spellCheck={false} aria-invalid={Boolean(fieldErrors.treasury?.length)} aria-describedby={fieldErrors.treasury?.length ? "treasury-error" : undefined} /></div>
+                <div className="token-field treasury-field"><input id="treasury" value={treasury} onChange={(event) => { setFieldErrors({}); setPayoutFieldErrors({}); setTreasury(event.target.value); }} placeholder="Solana wallet address" spellCheck={false} aria-invalid={Boolean(fieldErrors.treasury?.length)} aria-describedby={fieldErrors.treasury?.length ? "treasury-error" : undefined} /></div>
                 {fieldErrors.treasury?.length ? <p className="field-error" id="treasury-error">{fieldErrors.treasury.join(" ")}</p> : null}
                 <p className="treasury-status">Treasury: {plan?.treasury.status.replace("_", " ") ?? "awaiting plan"}{plan?.treasury.balanceUnits ? ` / ${plan.treasury.balanceUnits} base units` : ""}</p>
                 <div className="recipient-heading"><div><div className="field-label plain">RECIPIENTS <span className="count">{String(recipients.length).padStart(2, "0")}</span></div><p>Set the USD amount each wallet should receive.</p></div><span className="usd-label">AMOUNT (USD)</span></div>
-                <div className="recipient-list" role="group" aria-label="Payout recipients" aria-invalid={Boolean(fieldErrors.payouts?.length)} aria-describedby={fieldErrors.payouts?.length ? "payouts-error" : undefined}>
+                <div className="recipient-list" role="group" aria-label="Payout recipients">
                   {recipients.map((recipient, index) => <div className="recipient-row" key={recipient.id}>
                     <span className="row-index">{String(index + 1).padStart(2, "0")}</span>
-                    <div className="address-field"><label htmlFor={`address-${recipient.id}`}>WALLET ADDRESS</label><input id={`address-${recipient.id}`} value={recipient.address} onChange={(event) => updateRecipient(recipient.id, "address", event.target.value)} spellCheck={false} aria-invalid={Boolean(fieldErrors.payouts?.length)} aria-describedby={fieldErrors.payouts?.length ? "payouts-error" : undefined} />{plan?.payouts[index] && <small className="recipient-impact">Solo impact: {number(plan.payouts[index].estimatedSlippageBps, 1)} bps</small>}</div>
-                    <div className="amount-field"><span>$</span><input aria-label={`Recipient ${index + 1} amount in USD`} type="number" min="0.01" step="0.01" value={recipient.usd} onChange={(event) => updateRecipient(recipient.id, "usd", event.target.value)} aria-invalid={Boolean(fieldErrors.payouts?.length)} aria-describedby={fieldErrors.payouts?.length ? "payouts-error" : undefined} /></div>
+                    <div className="address-field"><label htmlFor={`address-${recipient.id}`}>WALLET ADDRESS</label><input id={`address-${recipient.id}`} value={recipient.address} onChange={(event) => updateRecipient(recipient.id, "address", event.target.value)} spellCheck={false} aria-invalid={Boolean(payoutFieldErrors[index]?.recipient)} aria-describedby={payoutFieldErrors[index]?.recipient ? `recipient-address-error-${index}` : undefined} />{payoutFieldErrors[index]?.recipient && <p className="field-error" id={`recipient-address-error-${index}`}>{payoutFieldErrors[index].recipient}</p>}{plan?.payouts[index] && <small className="recipient-impact">Solo impact: {number(plan.payouts[index].estimatedSlippageBps, 1)} bps</small>}</div>
+                    <div className="amount-entry"><div className="amount-field"><span>$</span><input aria-label={`Recipient ${index + 1} amount in USD`} type="number" min="0.01" step="0.01" value={recipient.usd} onChange={(event) => updateRecipient(recipient.id, "usd", event.target.value)} aria-invalid={Boolean(payoutFieldErrors[index]?.usd)} aria-describedby={payoutFieldErrors[index]?.usd ? `recipient-amount-error-${index}` : undefined} /></div>{payoutFieldErrors[index]?.usd && <p className="field-error" id={`recipient-amount-error-${index}`}>{payoutFieldErrors[index].usd}</p>}</div>
                     <button ref={(element) => { if (element) removeButtonRefs.current.set(recipient.id, element); else removeButtonRefs.current.delete(recipient.id); }} className="remove-button" aria-label={`Remove recipient ${index + 1}`} disabled={recipients.length === 1} onClick={() => removeRecipient(recipient.id)}><Trash2 size={14} /></button>
                   </div>)}
                 </div>
@@ -220,7 +308,7 @@ export default function Home() {
           </div>
 
           <div className="right-column">
-            <section className={`readout ${loading && plan ? "is-updating" : ""}`} ref={readoutRef} aria-busy={loading}>
+            <section className={`readout ${loading && plan ? "is-updating" : ""}`} ref={readoutRef} tabIndex={-1} aria-busy={loading}>
               <div className="readout-top"><div><span className="readout-kicker"><span /> TARE ANALYSIS</span><h2>Gross-up &amp; slippage</h2></div><div className="live-tag"><Radio size={12} /> {loading ? "UPDATING" : plan?.market.stale ? "STALE DATA" : plan?.mode === "live" ? "LIVE DATA" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</div></div>
               <div className={`screen ${plan?.mode === "demo" ? "simulated" : ""}`}>
                 <div className="screen-header"><span>ANALYTICAL BALANCE · USD</span><span className={`stability-lamp ${plan?.mode === "live" && !plan.market.stale && !loading ? "stable" : plan?.mode === "demo" ? "simulated" : ""}`}><i />{plan?.market.stale ? "STALE" : plan?.mode === "live" && !loading ? "STABLE" : plan?.mode === "demo" ? "SIMULATED" : "CALIBRATING"}</span></div>
@@ -241,14 +329,14 @@ export default function Home() {
                 </div>
                 <div className="screen-bottom"><span>ESTIMATED TOKEN OUTPUT</span><span>{plan ? number(plan.estimatedTokens, 4) : "—"} {currentSymbol}</span></div>
               </div>
-              {error && <div className="form-error" role="alert">{error}. Check all wallet addresses and amounts.</div>}
+              {error && <div className="form-error" role="alert">{error}{errorKind === "validation" ? ". Check all wallet addresses and amounts." : null}{errorKind === "retryable" && <button className="retry-button" onClick={() => { readoutRef.current?.focus(); setRetryKey((current) => current + 1); }}>Retry</button>}</div>}
               <div className="guardrail-gauges">
                 <GuardrailGauge label="Slippage" value={plan ? plan.decision === "MULTI_TRANCHE" ? plan.trancheSlippageBps : plan.aggregateSlippageBps : null} reading={plan ? `${number(plan.decision === "MULTI_TRANCHE" ? plan.trancheSlippageBps : plan.aggregateSlippageBps, 1)} bps` : "—"} limit={150} threshold="150 bps" />
                 <GuardrailGauge label="24h TWAP drift" value={plan ? Math.abs(plan.driftBps) : null} reading={plan ? `${number(Math.abs(plan.driftBps), 1)} bps` : "—"} limit={300} threshold="300 bps" />
                 <GuardrailGauge label="Gross-up" value={plan ? Math.max(0, plan.grossUpBps) : null} reading={plan ? `${number(Math.max(0, plan.grossUpBps) / 100, 2)}%` : "—"} limit={1000} threshold="10%" />
               </div>
               <div className="breakdown">
-                <div className="breakdown-row"><span>Spot / 24h TWAP price</span><strong>{plan ? `$${number(plan.market.tokenPriceUsd, 6)} / $${number(plan.market.twapPriceUsd, 6)}` : "—"}</strong></div>
+                <div className="breakdown-row"><span>Spot / 24h TWAP price</span><strong>{plan ? `$${price(plan.market.tokenPriceUsd)} / $${price(plan.market.twapPriceUsd)}` : "—"}</strong></div>
                 <div className="breakdown-row"><span>Selected pool / liquidity</span><strong>{plan ? `${plan.market.poolName ?? "Pool"} / ${compactUsd(plan.market.poolLiquidityUsd)}` : "—"}</strong></div>
                 <div className="breakdown-row adjustment"><span>Tare</span><strong>+ ${plan ? usd(tareUsd) : "—"}</strong></div>
                 {plan?.decision === "USDC_FALLBACK" && <div className="breakdown-row"><span>Estimated slippage avoided</span><strong>${usd(plan.slippageSavedUsd)}</strong></div>}
