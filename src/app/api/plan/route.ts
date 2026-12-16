@@ -20,8 +20,9 @@ function jsonError(error: string, status: number, extra?: Record<string, unknown
 }
 
 function clientIp(request: Request) {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return (request.headers.get("x-real-ip")?.trim() || forwarded || "unknown").slice(0, 128);
+  const cloudflare = request.headers.get("cf-connecting-ip")?.trim();
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  return (cloudflare || forwarded || "unknown").slice(0, 128);
 }
 
 function matchesRequestOrigin(request: Request, origin: string) {
@@ -121,7 +122,12 @@ export async function POST(request: Request) {
       negativeMints.set(negativeKey, Date.now() + NEGATIVE_CACHE_MS);
       pruneExpired(negativeMints, () => false, MAX_NEGATIVE_CACHE_ENTRIES);
     }
-    return jsonError("Invalid payout request", 400, { details: parsed.error.flatten() });
+    return jsonError("Invalid payout request", 400, {
+      details: {
+        ...parsed.error.flatten(),
+        issues: parsed.error.issues.map(({ path, message, code }) => ({ path, message, code })),
+      },
+    });
   }
 
   const input = parsed.data;

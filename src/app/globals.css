@@ -111,7 +111,7 @@ body { font-family: var(--font-ibm-plex-sans), sans-serif; font-variant-numeric:
 .strategy-key.active i { background: var(--ok); border-color: #287348; box-shadow: 0 0 7px #4fc47d99, inset 0 1px #bdf2cc; }
 .strategy-key.active.status-warn i { background: var(--warn); border-color: #a77a2d; box-shadow: 0 0 7px #e8b85788; }
 .manifest-panel { overflow: hidden; }
-.weigh-ticket { position: relative; margin: 22px; padding: 22px 26px; border: 1px solid #d9dfd8; background: #fff; color: #243029; box-shadow: 0 2px 8px #1e30200c; }
+.weigh-ticket { position: relative; margin: 22px; padding: 22px 26px; border: 1px solid #d9dfd8; background: #fbfcfa; color: #243029; box-shadow: 0 2px 8px #1e30200c; }
 .weigh-ticket::before, .weigh-ticket::after { position: absolute; top: 0; bottom: 0; width: 7px; content: ""; background: radial-gradient(circle, #cbd4cb 1.1px, transparent 1.5px) center top / 6px 9px repeat-y; }
 .weigh-ticket::before { left: -4px; }.weigh-ticket::after { right: -4px; }
 .ticket-header, .ticket-bottom { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
@@ -183,4 +183,82 @@ footer > div { color: #435248; }
   .breakdown-row { gap: 8px 12px; flex-wrap: wrap; }
   .breakdown-row > span { flex: 1 1 155px; min-width: 0; }
   .breakdown-row > strong { flex: 0 1 auto; min-width: 0; margin-left: auto; text-align: right; overflow-wrap: anywhere; }
+}
+.intro p { color: #536057; }
+.notice { color: #655a3d; }
+.notice strong { color: #51482f; }
+.notice-tag, .count { color: #536057 !important; }
+.add-button { color: #3c674c; }
+.payout-total strong small { color: #536057; }
+.equation-label b, .equation-currency, .screen-value > span { color: #3f5b46; }
+.beam-labels { color: #3d5945; }
+.timeline-title span { color: #426e4e; }
+.copy-button { color: #4e6254; }
+.footer-brand { color: #435248; }
+.screen-value small { color: #526b58; }
+.screen-bottom span:last-child { color: #3f5b46; }
+.stability-lamp { color: #435b49; }
+.readout .breakdown-row small { font-size: max(11px, 1em); }
+.screen-bottom, .decision-options { font-size: max(11px, 1em); }
+.header-status { font-size: 11px; }
+.strategy-key { font-size: max(11px, 1em); }
+.token-logo { font-size: 11px; }
+.field-error { margin: 4px 0 0; color: #8a3d32; font-size: 12px; line-height: 1.4; }
+.main-grid, .left-column, .right-column, .panel, .readout, .policy-strip { min-width: 0; }
+.token-field { min-width: 0; }
+.token-name { min-width: 0; }
+.token-field > input, .recipient-row input, .address-field input, .amount-field input {
+  min-width: 0;
+  width: 100%;
+}
+.token-field > input { flex: 1 1 0; }
+.amount-entry { width: 116px; min-width: 0; }
+.amount-field { width: 100%; }
+.recipient-row { min-width: 0; }
+.code-toolbar { min-width: 0; }
+.export-buttons { flex-shrink: 0; }
+button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 2px solid #25684d;
+  outline-offset: 2px;
+}
+.retry-button {
+  margin-left: 10px;
+  border: 1px solid #e8c38b;
+  border-radius: 3px;
+  padding: 5px 9px;
+  background: transparent;
+  color: #f6dbb0;
+  font: inherit;
+}
+@media (max-width: 900px) {
+  .strategy-key { font-size: 11px; }
+}
+@media (max-width: 560px) {
+  .screen-bottom { font-size: 11px; }
+  .decision-options { font-size: 11px; }
+  .amount-entry { width: 95px; }
+  .policy-values { flex-wrap: wrap; gap: 12px; }
+  .policy-values > div { flex: 1 1 95px; min-width: 0; }
+  .code-toolbar {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-block: 8px;
+  }
+  .tabs { flex: 1 1 100%; min-height: 36px; flex-wrap: wrap; }
+  .export-buttons { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; }
+}
+@media (max-width: 360px) {
+  .token-name { display: none; }
+  .recipient-row {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) 44px;
+    column-gap: 8px;
+    align-items: start;
+    padding: 10px 0;
+  }
+  .row-index { grid-column: 1; grid-row: 1; }
+  .address-field { grid-column: 2 / 4; }
+  .amount-entry { grid-column: 2; width: auto; }
+  .remove-button { grid-column: 3; grid-row: 2; }
 }

@@ -10,7 +10,7 @@ Try Tare at [tare.selfhosters.me](https://tare.selfhosters.me).
 
 All CoinGecko calls run server-side. Tare searches up to two pages of Solana pools for the selected mint, prioritizes suitable quote pools, then ranks candidates by reported reserves and tries pools with enough recent hourly candles. It averages up to 24 complete hourly closes for an hourly-sampled 24-hour TWAP approximation (not an exact continuous-time TWAP), compares the pool spot price with that estimate for drift, and uses the pool's reported liquidity in its slippage model. The selected pool and candle count are shown with the plan.
 
-`COINGECKO_PLAN` explicitly selects the Demo or Pro host and key header. If it is unset, Tare starts with Demo, remembers the first successful tier, and tries the other tier after an HTTP 400 or 401. A last-good snapshot is cached per mint for up to 15 minutes and is shown as stale only if a refresh fails; concurrent requests for the same mint share a fetch.
+`COINGECKO_PLAN` explicitly selects the Demo or Pro host and key header. If it is unset, Tare starts with Demo, remembers the first successful tier, and tries the other tier after an HTTP 400 or 401. Successful snapshots are cached per mint for 60 seconds; after that, Tare refreshes and may show a last-good snapshot as stale for up to 15 minutes if the refresh fails. Concurrent requests for the same mint share a fetch.
 
 ## How Solana is used
 
@@ -42,7 +42,7 @@ On each plan request, Tare requests live CoinGecko market data and Solana mint d
 Requires Node.js 20+. Run `npm install`, copy `.env.example` to `.env.local`, configure the keys, and run `npm run dev`. Open http://localhost:3000.
 
 - `COINGECKO_API_KEY`: CoinGecko Demo or Pro key; choose its host with `COINGECKO_PLAN`.
-- `COINGECKO_PLAN`: `demo` or `pro`; selects the CoinGecko API host/header explicitly. Defaults to `demo`.
+- `COINGECKO_PLAN`: `demo` or `pro`; selects the CoinGecko API host/header explicitly. Unset behavior starts with `demo` and automatically tries the other tier after an HTTP 400 or 401. `.env.example` explicitly pins `demo`.
 - `ALCHEMY_API_KEY`: Alchemy Solana mainnet key.
 - `TARE_POLICY_SIGNING_KEY`: optional base64 PKCS#8 DER Ed25519 **private** key. Keep it secret and restrict server access. If absent, the policy manifest is visibly unsigned. Generate and store the key using your organization's key-management practices; do not commit it or share it in chat.
 
